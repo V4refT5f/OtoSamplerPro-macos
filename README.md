@@ -1,8 +1,7 @@
 # OtoSamplerPro
 ![OtoSampler](otosampler.png)
 ## これはなに
-音madを想定してClaudeで作ったサンプラーです  
-声の加工を想定として作られているので他の素材だと上手くいかないかもしれません  
+[OtoSampler](https://github.com/tempma1n/OtoSampler)にエフェクトとスライサーを搭載した機能強化です  
  
 ## 導入
 リリースから.vst3をダウンロードしVST3フォルダに入れてください  
