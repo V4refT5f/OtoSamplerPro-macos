@@ -1,0 +1,525 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#pragma once
+#include "Theme.h"
+#include "../Params.h"
+#include "../Dsp/SampleTypes.h"
+#include "../Dsp/Slicer.h"
+
+namespace oto::ui
+{
+// Waveform with draggable Start / Loop Start / Loop End markers.
+// Loop markers are shown snapped to pitch marks, exactly where the engine will loop.
+// Slicer mode: the waveform shows the Playheads of the sample instead (one marker per slice, labelled with the key that plays it).
+// Drag a marker to move it, double-click empty space to add one, double-click a marker (or right-click menu) to delete it.
+// Mouse wheel: zoom around the pointer. Shift + wheel scrolls, middle button drag scrolls too.
+class WaveformView : public juce::Component
+{
+public:
+    WaveformView (juce::RangedAudioParameter& pStart, juce::RangedAudioParameter& pLoopStart,
+                  juce::RangedAudioParameter& pLoopEnd, juce::RangedAudioParameter& pLoopOn)
+        : aStart (pStart,     [this] (float v) { vStart = v; repaint(); }, nullptr),
+          aLs    (pLoopStart, [this] (float v) { vLs = v; repaint(); }, nullptr),
+          aLe    (pLoopEnd,   [this] (float v) { vLe = v; repaint(); }, nullptr),
+          aOn    (pLoopOn,    [this] (float v) { loopOn = v > 0.5f; repaint(); }, nullptr)
+    {
+        aStart.sendInitialUpdate(); aLs.sendInitialUpdate(); aLe.sendInitialUpdate(); aOn.sendInitialUpdate();
+    }
+
+    std::function<void()> onClickEmpty;
+    std::function<void (bool, int)> onPreview;   // left click on the waveform: down / up (and the slice to play, Slicer only)
+    std::function<void (std::vector<float>)> onSlicesEdited;   // Playheads changed by the user (Slicer)
+    // right-click (Slicer): pointer position in this component, position in the sample (0..1), Playhead under the pointer (-1 = none),
+    // whether a Playhead can be added / deleted. The editor shows its own menu and calls addAtNorm / deleteIndex.
+    std::function<void (juce::Point<int>, float, int, bool, bool)> onContext;
+
+    ~WaveformView() override { if (previewing && onPreview) onPreview (false, 0); }
+
+    void setData (std::shared_ptr<const oto::SampleData> d, const juce::String& name)
+    {
+        const bool newSample = (data == nullptr) != (d == nullptr) || (data != nullptr && d != nullptr && data->source != d->source);
+        if (newSample) { viewStart = 0.0; viewSpan = 1.0; }
+        data = std::move (d); sampleName = name;
+        selSlice = -1;
+        rebuildPeaks(); repaint();
+    }
+
+    void resized() override { rebuildPeaks(); }
+
+    void setPlayheads (const std::vector<float>& p)
+    {
+        if (p == playheads) return;
+        playheads = p;
+        repaint();
+    }
+
+    // ---- Slicer ----
+    void setSlicer (bool on, int rootNote)
+    {
+        if (on == slicerMode && rootNote == rootKey) return;
+        slicerMode = on; rootKey = rootNote;
+        dragSlice = -1;
+        if (! on) selSlice = -1;
+        repaint();
+    }
+    void setSlices (const std::vector<float>& v, float newMinGap)
+    {
+        slices = v; minGap = newMinGap;
+        if (selSlice >= (int) slices.size()) selSlice = -1;
+        repaint();
+    }
+    int numSlices() const noexcept { return (int) slices.size(); }
+    // splits the selected slice in the middle
+    bool addPlayhead()
+    {
+        if (slices.empty()) return addAt (0.f);
+        const int i = selSlice >= 0 ? juce::jmin (selSlice, (int) slices.size() - 1) : 0;
+        const float a = slices[(size_t) i], b = i + 1 < (int) slices.size() ? slices[(size_t) i + 1] : 1.f;
+        return addAt (0.5f * (a + b));
+    }
+    bool hasSelection() const noexcept { return selSlice >= 0 && selSlice < (int) slices.size(); }
+    bool deleteSelected() { return deleteAt (selSlice); }
+    bool addAtNorm (float norm) { return addAt (norm); }
+    bool deleteIndex (int i) { return deleteAt (i); }
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto& P = pal();
+        const auto b = getLocalBounds().toFloat();
+        g.setColour (P.container);
+        g.fillRoundedRectangle (b, 22.f);
+
+        if (data == nullptr)
+        {
+            g.setColour (P.onSurfaceVariant);
+            g.setFont (font (15.f, true));
+            g.drawText (juce::String::fromUTF8 ("Drop an audio file here  /  click to open"), getLocalBounds(), juce::Justification::centred);
+            g.setFont (font (12.5f));
+            g.setColour (P.outline);
+            g.drawText ("WAV  AIFF  FLAC  MP3  OGG", getLocalBounds().withTrimmedTop (40), juce::Justification::centred);
+            return;
+        }
+
+        const auto in = inner();
+        const float cy = in.getCentreY();
+
+        // everything that follows is positioned through the zoomed view, so keep it inside the waveform area
+        g.saveState();
+        g.reduceClipRegion (juce::Rectangle<float> (in.getX() - 1.f, 0.f, in.getWidth() + 2.f, (float) getHeight()).toNearestInt());
+
+        if (slicerMode) paintSlicerBody (g, in, cy);
+        else
+        {
+            // loop region
+            const float xS = xOf (effStart()), xL = xOf (snap (vLs)), xE = xOf (snap (vLe));
+            const float lx0 = juce::jmin (xL, xE), lx1 = juce::jmax (xL, xE);
+            g.setColour (loopOn ? P.tertiaryContainer.withAlpha (isDark() ? 0.9f : 0.75f) : P.containerHigh.withAlpha (0.5f));
+            g.fillRoundedRectangle (lx0, in.getY() - 4.f, lx1 - lx0, in.getHeight() + 8.f, 10.f);
+
+            // bars
+            const float barW = 2.f, pitch = 3.f;
+            for (size_t i = 0; i < peaks.size(); ++i)
+            {
+                const float x = in.getX() + (float) i * pitch;
+                const float top = cy - peaks[i].second * in.getHeight() * 0.5f;
+                const float bot = cy - peaks[i].first  * in.getHeight() * 0.5f;
+                const bool before = x < xS;
+                g.setColour (before ? P.outlineVariant : P.primary.withAlpha (0.9f));
+                g.fillRoundedRectangle (x, top, barW, juce::jmax (2.f, bot - top), 1.f);
+            }
+
+            // markers
+            auto drawLoopMarker = [&] (float x, bool isStart)
+            {
+                g.setColour (loopOn ? P.tertiary : P.outline);
+                g.fillRect (x - 1.f, in.getY() - 4.f, 2.f, in.getHeight() + 8.f);
+                juce::Path flag;
+                const float dir = isStart ? 1.f : -1.f;
+                flag.addRoundedRectangle (isStart ? x - 1.f : x - 15.f, in.getY() - 8.f, 16.f, 14.f, 4.f);
+                juce::ignoreUnused (dir);
+                g.fillPath (flag);
+                g.setColour (loopOn ? juce::Colour (isDark() ? 0xff00201a : 0xffffffff) : P.container);
+                g.setFont (font (10.f, true));
+                g.drawText (isStart ? "L" : "R", juce::Rectangle<float> (isStart ? x - 1.f : x - 15.f, in.getY() - 8.f, 16.f, 14.f), juce::Justification::centred);
+            };
+            drawLoopMarker (juce::jmin (xL, xE), true);
+            drawLoopMarker (juce::jmax (xL, xE), false);
+
+            g.setColour (P.onSurface);
+            g.fillRect (xS - 1.f, in.getY() - 4.f, 2.f, in.getHeight() + 8.f);
+            juce::Path tri;
+            tri.addTriangle (xS - 6.f, in.getBottom() + 12.f, xS + 6.f, in.getBottom() + 12.f, xS, in.getBottom() + 3.f);
+            g.fillPath (tri);
+        }
+
+        // playheads of all sounding voices
+        for (float ph : playheads)
+        {
+            const float x = xOf (ph);
+            g.setColour (P.onSurface.withAlpha (0.9f));
+            g.fillRect (x - 1.f, in.getY() - 4.f, 2.f, in.getHeight() + 8.f);
+            g.fillEllipse (x - 4.5f, cy - 4.5f, 9.f, 9.f);
+            g.setColour (P.container);
+            g.fillEllipse (x - 2.f, cy - 2.f, 4.f, 4.f);
+        }
+
+        g.restoreState();
+
+        // info
+        const auto& s = *data->source;
+        const double sec = (double) s.numSamples() / s.sampleRate;
+        g.setColour (P.onSurfaceVariant);
+        g.setFont (font (11.5f));
+        juce::String info = juce::String (sec, 2) + " s   " + juce::String (s.sampleRate / 1000.0, 1) + " kHz   "
+                            + (s.channels.size() > 1 ? "Stereo" : "Mono") + "   ";
+        if (slicerMode) info += juce::String ((int) slices.size()) + " playheads";
+        else            info += juce::String ((int) std::count (s.map.voiced.begin(), s.map.voiced.end(), (uint8_t) 1)) + " pitch marks"
+                                + "   harmonic " + juce::String (juce::roundToInt (s.harmonicity * 100.f)) + " %";
+        info += s.samplerMode ? "   auto: Sampler" : "   auto: Voice";
+        if (viewSpan < 0.9999) info += "   zoom x" + juce::String (1.0 / viewSpan, viewSpan < 0.1 ? 0 : 1);
+        g.drawText (info, getLocalBounds().withTrimmedLeft (16).withTrimmedBottom (4), juce::Justification::bottomLeft);
+
+        juce::String hint;
+        if (slicerMode)
+            hint = getWidth() >= 900 ? "Click: play slice   Drag: move   Double-click: add / delete   Right-click: menu   Wheel: zoom   Shift+Wheel: scroll"
+                                     : "Double-click: add / delete   Wheel: zoom";
+        else
+            hint = getWidth() >= 900 ? "S start   L / R loop   Ctrl+click narrow loop + on   Click: set Start + play   Wheel: zoom   Shift+Wheel: scroll"
+                                     : "S start   L / R loop   Ctrl+click narrow loop   Wheel: zoom";
+        g.drawText (hint, getLocalBounds().withTrimmedRight (16).withTrimmedBottom (4), juce::Justification::bottomRight);
+    }
+
+    void mouseMove (const juce::MouseEvent& e) override
+    {
+        const bool onMarker = data != nullptr && (slicerMode ? hitSlice (e.position.x) >= 0 : hit (e.position.x) != 0);
+        setMouseCursor (onMarker ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor);
+    }
+
+    // Mouse wheel over the waveform: horizontal zoom around the pointer. Shift + wheel (or a horizontal wheel) scrolls.
+    void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
+    {
+        if (data == nullptr || data->numSamples() <= 0) return;
+        const auto in = inner();
+        if (in.getWidth() < 1.f) return;
+
+        const float dy = w.isReversed ? -w.deltaY : w.deltaY;
+        const float dx = w.isReversed ? -w.deltaX : w.deltaX;
+        if (e.mods.isShiftDown() || (dx != 0.f && dy == 0.f))
+        {
+            const float d = (e.mods.isShiftDown() && dy != 0.f) ? dy : dx;
+            setView (viewStart - (double) d * viewSpan * 0.5, viewSpan);
+            return;
+        }
+        if (dy == 0.f) return;
+
+        const double t = juce::jlimit (0.0, 1.0, (double) (e.position.x - in.getX()) / (double) in.getWidth());
+        const double anchor = viewStart + t * viewSpan;                      // the position under the pointer stays where it is
+        const double span = juce::jlimit (minSpan(), 1.0, viewSpan * std::exp (-(double) dy * 1.1));
+        setView (anchor - t * span, span);
+    }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (e.mods.isMiddleButtonDown())            // middle button drag = scroll the zoomed view
+        {
+            if (data != nullptr) { panning = true; panStart = viewStart; }
+            return;
+        }
+        if (slicerMode && data != nullptr) { slicerMouseDown (e); return; }
+        if (e.mods.isRightButtonDown()) return;
+        if (data == nullptr) { if (onClickEmpty) onClickEmpty(); return; }
+        if (e.mods.isLeftButtonDown() && (e.mods.isCtrlDown() || e.mods.isCommandDown()))
+        {
+            dragging = 0;
+            applyNarrowestLoop (e.position.x);   // Ctrl + left click: narrowest loop around the clicked position
+            return;
+        }
+        dragging = hit (e.position.x);
+        if (dragging == 0)   // plain left click away from the markers: move Start here and play from here while held
+        {
+            aStart.setValueAsCompleteGesture (juce::jmin (normOf (e.position.x), startLimit()));
+            if (onPreview) { previewing = true; onPreview (true, 0); }
+            return;
+        }
+        if (dragging == 1)   // grabbing the Start marker (e.g. clicking again at the same place) also plays from Start
+        {
+            aStart.beginGesture();
+            if (onPreview) { previewing = true; onPreview (true, 0); }
+        }
+        if (dragging == 2) aLs.beginGesture();
+        if (dragging == 3) aLe.beginGesture();
+    }
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (panning)
+        {
+            const auto pin = inner();
+            setView (panStart - (double) e.getDistanceFromDragStartX() / (double) juce::jmax (1.f, pin.getWidth()) * viewSpan, viewSpan);
+            return;
+        }
+        if (slicerMode) { slicerMouseDrag (e); return; }
+        if (dragging == 0) return;
+        float n = normOf (e.position.x);
+        const float gap = 0.002f;
+        if (dragging == 1) aStart.setValueAsPartOfGesture (juce::jmin (n, startLimit()));   // Start never passes the loop start
+        if (dragging == 2) aLs.setValueAsPartOfGesture (juce::jmin (n, vLe - gap));
+        if (dragging == 3) aLe.setValueAsPartOfGesture (juce::jmax (n, vLs + gap));
+    }
+    void mouseUp (const juce::MouseEvent&) override
+    {
+        if (panning) { panning = false; return; }
+        dragSlice = -1;
+        if (previewing) { previewing = false; if (onPreview) onPreview (false, 0); }
+        if (dragging == 1) aStart.endGesture();
+        if (dragging == 2) aLs.endGesture();
+        if (dragging == 3) aLe.endGesture();
+        dragging = 0;
+    }
+
+private:
+    // ---------------- Slicer ----------------
+    int sliceAt (float norm) const      // slice that contains a position (-1 = before the first Playhead)
+    {
+        return (int) (std::upper_bound (slices.begin(), slices.end(), norm) - slices.begin()) - 1;
+    }
+    int hitSlice (float x) const        // Playhead marker under the pointer (-1 = none)
+    {
+        int best = -1; float bd = 8.f;
+        for (int i = 0; i < (int) slices.size(); ++i)
+        {
+            if (! inView (slices[(size_t) i])) continue;
+            const float d = std::abs (x - xOf (slices[(size_t) i]));
+            if (d < bd) { bd = d; best = i; }
+        }
+        return best;
+    }
+    void commit() { if (onSlicesEdited) onSlicesEdited (slices); }
+    bool addAt (float norm)
+    {
+        for (float v : slices) if (std::abs (v - norm) < minGap) return false;
+        if ((int) slices.size() >= oto::kMaxSlices) return false;
+        slices.push_back (norm);
+        std::sort (slices.begin(), slices.end());
+        selSlice = sliceAt (norm);
+        commit(); repaint();
+        return true;
+    }
+    bool deleteAt (int i)
+    {
+        if (i < 0 || i >= (int) slices.size() || slices.size() <= 1) return false;
+        slices.erase (slices.begin() + i);
+        selSlice = -1;
+        commit(); repaint();
+        return true;
+    }
+    void startSlicePreview (int i)
+    {
+        if (i < 0 || ! onPreview) return;
+        previewing = true;
+        onPreview (true, i);
+    }
+
+    void slicerMouseDown (const juce::MouseEvent& e)
+    {
+        const int h = hitSlice (e.position.x);
+        if (e.mods.isPopupMenu()) { showSliceMenu (e.position.x, h); return; }
+        if (! e.mods.isLeftButtonDown()) return;
+
+        if (e.getNumberOfClicks() >= 2)          // double-click: delete the marker, or add one here
+        {
+            dragSlice = -1;
+            if (h >= 0) deleteAt (h); else addAt (normOf (e.position.x));
+            return;
+        }
+        if (h >= 0)
+        {
+            dragSlice = h; selSlice = h;
+            startSlicePreview (h);
+            repaint();
+            return;
+        }
+        const int i = sliceAt (normOf (e.position.x));
+        selSlice = i;                                   // clicking before the first Playhead selects nothing
+        if (i >= 0) startSlicePreview (i);
+        repaint();
+    }
+    void slicerMouseDrag (const juce::MouseEvent& e)
+    {
+        if (dragSlice < 0 || dragSlice >= (int) slices.size()) return;
+        const float lo = dragSlice > 0 ? slices[(size_t) dragSlice - 1] + minGap : 0.f;
+        const float hi = dragSlice + 1 < (int) slices.size() ? slices[(size_t) dragSlice + 1] - minGap : 0.9999f;
+        if (hi < lo) return;
+        const float v = juce::jlimit (lo, hi, normOf (e.position.x));
+        if (v == slices[(size_t) dragSlice]) return;
+        slices[(size_t) dragSlice] = v;
+        commit(); repaint();
+    }
+    void showSliceMenu (float x, int h)
+    {
+        if (onContext)
+            onContext (juce::Point<int> ((int) x, getHeight() / 2), normOf (x), h,
+                       (int) slices.size() < oto::kMaxSlices, h >= 0 && slices.size() > 1);
+    }
+
+    void paintSlicerBody (juce::Graphics& g, juce::Rectangle<float> in, float cy)
+    {
+        const auto& P = pal();
+        const int n = (int) slices.size();
+
+        // the selected slice is tinted
+        for (int i = 0; i < n; ++i)
+        {
+            if (i != selSlice) continue;                     // only the selected slice is tinted
+            const float x0 = xOf (slices[(size_t) i]), x1 = xOf (i + 1 < n ? slices[(size_t) i + 1] : 1.f);
+            g.setColour (P.primaryContainer.withAlpha (isDark() ? 0.85f : 0.8f));
+            g.fillRoundedRectangle (x0, in.getY() - 4.f, juce::jmax (1.f, x1 - x0), in.getHeight() + 8.f, 8.f);
+        }
+
+        // waveform bars
+        const float barW = 2.f, pitch = 3.f;
+        for (size_t i = 0; i < peaks.size(); ++i)
+        {
+            const float x = in.getX() + (float) i * pitch;
+            const float top = cy - peaks[i].second * in.getHeight() * 0.5f;
+            const float bot = cy - peaks[i].first  * in.getHeight() * 0.5f;
+            g.setColour (P.primary.withAlpha (0.9f));
+            g.fillRoundedRectangle (x, top, barW, juce::jmax (2.f, bot - top), 1.f);
+        }
+
+        // Playhead markers with the key that plays the slice
+        g.setFont (font (10.f, true));
+        for (int i = 0; i < n; ++i)
+        {
+            const float x = xOf (slices[(size_t) i]);
+            if (x < in.getX() - 32.f || x > in.getRight() + 2.f) continue;     // outside the zoomed view
+            g.setColour (P.primary);
+            g.fillRect (x - 1.f, in.getY() - 4.f, 2.f, in.getHeight() + 8.f);
+            const auto flag = juce::Rectangle<float> (x - 1.f, in.getY() - 8.f, 30.f, 14.f);
+            g.fillRoundedRectangle (flag, 4.f);
+            g.setColour (P.onPrimary);
+            const int key = rootKey + i;
+            g.drawText (key <= 127 ? oto::noteName (key) : juce::String ("-"), flag, juce::Justification::centred);
+        }
+    }
+
+    // Narrowest valid loop containing the clicked position (also turns Loop on): one pitch period between two
+    // neighbouring pitch marks (extended to more periods only if it would be shorter than 64 samples).
+    void applyNarrowestLoop (float x)
+    {
+        const auto& m = data->source->map;
+        const int n = (int) m.marks.size();
+        const int N = data->numSamples();
+        if (n < 2 || N <= 0) return;
+        const double pos = (double) normOf (x) * (double) N;
+
+        int i = (int) (std::upper_bound (m.marks.begin(), m.marks.end(), (int) pos) - m.marks.begin()) - 1;
+        i = juce::jlimit (0, n - 2, i);
+        int j = i + 1;
+        while (m.marks[(size_t) j] - m.marks[(size_t) i] < 64 && j + 1 < n) ++j;
+        while (m.marks[(size_t) j] - m.marks[(size_t) i] < 64 && i > 0) --i;
+        if (m.marks[(size_t) j] - m.marks[(size_t) i] < 64) return;
+
+        aLs.setValueAsCompleteGesture ((float) ((double) m.marks[(size_t) i] / (double) N));
+        aLe.setValueAsCompleteGesture ((float) ((double) m.marks[(size_t) j] / (double) N));
+        aOn.setValueAsCompleteGesture (1.f);      // and switch Loop on
+    }
+
+    // Start is limited to the loop start point while Loop is on
+    float startLimit() const
+    {
+        if (data == nullptr) return 1.f;
+        return oto::maxStartNorm (data->source->map, data->numSamples(), loopOn, vLs, vLe);
+    }
+    float effStart() const { return juce::jmin (vStart, startLimit()); }
+
+    juce::Rectangle<float> inner() const { return getLocalBounds().toFloat().withTrimmedLeft (16).withTrimmedRight (16).withTrimmedTop (22).withTrimmedBottom (34); }
+    // Zoomed view: viewStart / viewSpan are the visible part of the sample (0..1). 1 = whole sample.
+    float xOf (float norm) const
+    {
+        const auto in = inner();
+        return in.getX() + (float) (((double) norm - viewStart) / viewSpan) * in.getWidth();
+    }
+    float normOf (float x) const
+    {
+        const auto in = inner();
+        const double t = (double) (x - in.getX()) / (double) juce::jmax (1.f, in.getWidth());
+        return (float) juce::jlimit (0.0, 1.0, viewStart + t * viewSpan);
+    }
+    bool inView (float norm) const { return (double) norm >= viewStart - 1.0e-6 && (double) norm <= viewStart + viewSpan + 1.0e-6; }
+    // Smallest visible range: one sample per bar column (at least 32 samples)
+    double minSpan() const
+    {
+        const int N = data != nullptr ? data->numSamples() : 0;
+        if (N <= 0) return 1.0;
+        const double cols = (double) juce::jmax (1, (int) (inner().getWidth() / 3.f));
+        return juce::jmin (1.0, juce::jmax (32.0, cols) / (double) N);
+    }
+    void setView (double start, double span)
+    {
+        span = juce::jlimit (minSpan(), 1.0, span);
+        start = juce::jlimit (0.0, 1.0 - span, start);
+        if (start == viewStart && span == viewSpan) return;
+        viewStart = start; viewSpan = span;
+        rebuildPeaks();
+        repaint();
+    }
+    float snap (float norm) const
+    {
+        if (data == nullptr || data->numSamples() == 0) return norm;
+        const double N = (double) data->numSamples();
+        return (float) (oto::snapToMark (data->source->map, (double) norm * N) / N);
+    }
+    int hit (float x) const
+    {
+        const float ns[3] = { effStart(), snap (vLs), snap (vLe) };
+        int best = 0; float bd = 10.f;
+        // loop markers take priority over start when they overlap
+        const int order[3] = { 1, 2, 0 };
+        for (int k : order)
+        {
+            if (! inView (ns[k])) continue;
+            const float d = std::abs (x - xOf (ns[k]));
+            if (d < bd) { bd = d; best = k + 1; }
+        }
+        return best;
+    }
+    // Bars of the visible range only (min / max per column), normalised with the peak of the whole sample
+    void rebuildPeaks()
+    {
+        peaks.clear();
+        if (data == nullptr || data->numSamples() == 0 || getWidth() < 40) return;
+        const auto in = inner();
+        const int cols = juce::jmax (1, (int) (in.getWidth() / 3.f));
+        const int N = data->numSamples();
+        const double first = viewStart * (double) N, span = viewSpan * (double) N;
+        const float mx = juce::jmax (1e-6f, data->peak);
+        peaks.resize ((size_t) cols);
+        for (int c = 0; c < cols; ++c)
+        {
+            const int s0 = juce::jlimit (0, N - 1, (int) (first + span * (double) c / (double) cols));
+            const int s1 = juce::jlimit (s0 + 1, N, (int) (first + span * (double) (c + 1) / (double) cols));
+            const int stride = juce::jmax (1, (s1 - s0) / 256);
+            float lo = 0.f, hi = 0.f;
+            for (auto& ch : data->channels)
+                for (int i = s0; i < s1; i += stride) { lo = juce::jmin (lo, ch[(size_t) i]); hi = juce::jmax (hi, ch[(size_t) i]); }
+            peaks[(size_t) c] = { juce::jlimit (-1.f, 1.f, lo / mx), juce::jlimit (-1.f, 1.f, hi / mx) };
+        }
+    }
+
+    std::shared_ptr<const oto::SampleData> data;
+    juce::String sampleName;
+    std::vector<std::pair<float, float>> peaks;   // (min, max) normalised
+    float vStart = 0.f, vLs = 0.35f, vLe = 0.65f;
+    bool loopOn = false;
+    int dragging = 0;
+    bool previewing = false;
+    bool slicerMode = false;
+    int rootKey = 60, selSlice = -1, dragSlice = -1;   // selSlice: -1 = no Playhead selected
+    float minGap = 0.001f;
+    double viewStart = 0.0, viewSpan = 1.0;     // visible part of the sample (zoom)
+    bool panning = false;
+    double panStart = 0.0;
+    std::vector<float> slices;
+    std::vector<float> playheads;
+    juce::ParameterAttachment aStart, aLs, aLe, aOn;
+};
+}
