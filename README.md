@@ -9,10 +9,13 @@
 
 ## 各種機能(大雑把)
 [Mainの部分はOtoSamplerのREADMEを参照してください](https://github.com/tempma1n/OtoSampler#%E5%90%84%E7%A8%AE%E6%A9%9F%E8%83%BD%E5%A4%A7%E9%9B%91%E6%8A%8A)  
-Ctrl+C エフェクトの数値を全てコピー  
-Ctrl+V エフェクトの数値を違うOSCに全て貼り付け  
-Ctrl+D エフェクトを複製
-Del エフェクトを削除
+
+## ショートカット
+Ctrl+C エフェクトをコピー  
+Ctrl+V エフェクトを貼り付け  
+Ctrl+D エフェクトを複製  
+Del エフェクトを削除  
+左クリックをダブルクリックでスライサーのプレイヘッドを追加&削除
 
 ## ライセンス
 
