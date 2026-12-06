@@ -1,5 +1,5 @@
 # OtoSamplerPro
-![OtoSampler](otosampler.png)
+![OtoSampler](otosamplerpro.png)
 ## これはなに
 [OtoSampler](https://github.com/tempma1n/OtoSampler)にエフェクトとスライサーを搭載した機能強化です  
  
