@@ -8,27 +8,11 @@
 今のところWindowsのみ対応です  
 
 ## 各種機能(大雑把)
-Formant Hold フォルマント保持   
-Spped Hold スピード保持  
-Pitch Flatten ピッチを平均化  
-Denoise Pitch Flatten Formant Holdで起きたノイズを除去  
-Pre-Filter サンプルが鳴る前にLPHPフィルターを調整  
-Glide ポルタメント BendでMIDIピッチベンドの深さ変更  
-loop 母音等の声を綺麗に伸ばすループ(素材に依存)  
-Normalize 音割れしないギリギリまで音量を上げる  
-Auto Root Rootkeyを自動で設定(Pitch Flattenをオンにて推奨)  
-OSC addで3基まで追加可能 右クリックでコンテキストメニューを表示
-## ショートカット
-ノブ上でダブルクリックで数値を初期化  
-波形上で左クリック サンプルを再生  
-波形上で左クリック+Ctrl 
-狭いループをクリック箇所に追加(ループ有効)  
-波形上でマウスホイール回転 波形を拡大縮小 
-ピッチノブでShiftを押しながら回すとオクターブ単位でピッチの数値を変更  
-Ctrl+C OSCの数値を全てコピー  
-Ctrl+V OSCの数値を違うOSCに全て貼り付け  
-Ctrl+D OSCを複製
-Del OSCを削除
+[Mainの部分はOtoSamplerのREADMEを参考にしてください](https://github.com/tempma1n/OtoSampler#%E5%90%84%E7%A8%AE%E6%A9%9F%E8%83%BD%E5%A4%A7%E9%9B%91%E6%8A%8A)  
+Ctrl+C エフェクトの数値を全てコピー  
+Ctrl+V エフェクトの数値を違うOSCに全て貼り付け  
+Ctrl+D エフェクトを複製
+Del エフェクトを削除
 
 ## ライセンス
 
