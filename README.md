@@ -8,7 +8,7 @@
 今のところWindowsのみ対応です  
 
 ## 各種機能(大雑把)
-[Mainの部分はOtoSamplerのREADMEを参考にしてください](https://github.com/tempma1n/OtoSampler#%E5%90%84%E7%A8%AE%E6%A9%9F%E8%83%BD%E5%A4%A7%E9%9B%91%E6%8A%8A)  
+[Mainの部分はOtoSamplerのREADMEを参照してください](https://github.com/tempma1n/OtoSampler#%E5%90%84%E7%A8%AE%E6%A9%9F%E8%83%BD%E5%A4%A7%E9%9B%91%E6%8A%8A)  
 Ctrl+C エフェクトの数値を全てコピー  
 Ctrl+V エフェクトの数値を違うOSCに全て貼り付け  
 Ctrl+D エフェクトを複製
