@@ -45,17 +45,11 @@ int detectRootFromSource (const SampleSource& s)
     return juce::jlimit (0, 127, note);
 }
 
-// Settings that fit this sample. Voice-like samples (the additive engine is used) get their root key from the
-// detected pitch. Other samples keep C4 as the root key. Normalize and Pitch Flatten are never changed here.
-OscUnit::AutoSetup makeAutoSetup (const SampleSource& s)
+// Settings applied after a new sample was loaded. Root Key is NOT changed here: Auto Root only runs when the
+// Auto Root button is pressed (see detectRootNote). Normalize and Pitch Flatten are never changed here either.
+OscUnit::AutoSetup makeAutoSetup (const SampleSource&)
 {
-    OscUnit::AutoSetup a;
-    if (! s.samplerMode)
-    {
-        const int note = detectRootFromSource (s);
-        if (note >= 0) a.root = note;
-    }
-    return a;
+    return {};
 }
 }
 
@@ -350,7 +344,7 @@ void OscUnit::enforceStartLimit()
 }
 
 // New sample chosen by the user: set the parameters that depend on the material (message thread)
-void OscUnit::applyAutoSetup (const AutoSetup& a)
+void OscUnit::applyAutoSetup (const AutoSetup&)
 {
     auto setPlain = [this] (const char* id, float plain)
     {
@@ -361,7 +355,6 @@ void OscUnit::applyAutoSetup (const AutoSetup& a)
             p->endChangeGesture();
         }
     };
-    if (! isSlicer()) setPlain (ids::root, (float) a.root);   // a Slicer uses Root Key as its first key: left as the user set it
     setPlain (ids::start, 0.f);         // positions of the previous sample do not fit the new one
     setPlain (ids::loopOn, 0.f);
 }
