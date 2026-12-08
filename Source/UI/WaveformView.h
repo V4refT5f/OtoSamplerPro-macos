@@ -183,8 +183,13 @@ public:
             hint = getWidth() >= 900 ? "Click: play slice   Drag: move   Double-click: add / delete   Right-click: menu   Wheel: zoom   Shift+Wheel: scroll"
                                      : "Double-click: add / delete   Wheel: zoom";
         else
+#if JUCE_MAC
+            hint = getWidth() >= 900 ? "S start   L / R loop   Cmd+click narrow loop + on   Click: set Start + play   Wheel: zoom   Shift+Wheel: scroll"
+                                     : "S start   L / R loop   Cmd+click narrow loop   Wheel: zoom";
+#else
             hint = getWidth() >= 900 ? "S start   L / R loop   Ctrl+click narrow loop + on   Click: set Start + play   Wheel: zoom   Shift+Wheel: scroll"
                                      : "S start   L / R loop   Ctrl+click narrow loop   Wheel: zoom";
+#endif
         g.drawText (hint, getLocalBounds().withTrimmedRight (16).withTrimmedBottom (4), juce::Justification::bottomRight);
     }
 
