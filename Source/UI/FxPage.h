@@ -1569,10 +1569,11 @@ public:
         int graphW = 0, graphH = 0; // graph size (0 = no graph)
         int topPad = 0;             // space at the top of the body for a row of selectors (the EQ: band type) above the knobs
     };
-    static constexpr int kCellMin = Knob::kWidth + 2, kCellMax = 108;   // knob cell width limits
-    static constexpr int kRowGap = 6;                                    // gap between knob rows
-    static constexpr int kCpBandW = 380;                                 // compressor: width of the band view
-    static constexpr int kRightPad = 14;                                 // keeps the knobs clear of the scroll bar
+    static constexpr int kCellMin = Knob::kWidth, kCellMax = 92;         // knob cell width limits (about the same density as the main tab)
+    static constexpr int kRowGap = 4;                                    // gap between knob rows
+    static constexpr int kPadTop = 4, kPadBottom = 8;                    // space above / below the knobs in the body (the main tab: knobs 38 px below the card top)
+    static constexpr int kCpBandW = 290;                                 // compressor: width of the band view (small enough for all 7 knobs in one row)
+    static constexpr int kRightPad = 10;                                 // keeps the knobs clear of the scroll bar
 
     static int knobCount (int kind)
     {
@@ -1601,12 +1602,11 @@ public:
         for (int rows = 1; rows <= n; ++rows)
         {
             pl.rows = rows;
-            pl.bodyH = rows == 1 ? (chorus ? 114 : 122)
-                                 : rows * Knob::kHeight + (rows - 1) * kRowGap + 20;
+            pl.bodyH = rows * Knob::kHeight + (rows - 1) * kRowGap + kPadTop + kPadBottom;
             const int gh = juce::jmax (40, pl.bodyH - 12);
             pl.graphH = gh;
             pl.graphW = chorus ? 0 : (kind == fxkind::dist ? gh : (kind == fxkind::eq ? 300 : (kind == fxkind::compressor ? kCpBandW : 260)));
-            pl.x0 = chorus ? 14 + 2 * ChorusButton::kSize + 14 + 24 : 8 + pl.graphW + 16;
+            pl.x0 = chorus ? 14 + 2 * ChorusButton::kSize + 14 + 8 : 8 + pl.graphW + 8;
             const int avail = width - kRightPad - pl.x0;
             const int fit = juce::jmax (1, avail / kCellMin);
             pl.cols = (n + rows - 1) / rows;
@@ -1615,7 +1615,7 @@ public:
         }
         if (kind == fxkind::eq)              // a row for the band type above the knobs; the graph gets the extra height
         {
-            pl.topPad = 44;
+            pl.topPad = 40;
             pl.bodyH += pl.topPad;
             pl.graphH = juce::jmax (40, pl.bodyH - 12);
         }
@@ -1830,8 +1830,7 @@ private:
         // knobs in a grid from pl.x0: the cell is as wide as the knob needs plus a little air; extra rows when the width is small
         auto placeKnobs = [&] (const std::vector<Knob*>& ks)
         {
-            const int totalH = pl.rows * Knob::kHeight + (pl.rows - 1) * kRowGap;
-            const int y0 = bodyTop + pl.topPad + (pl.bodyH - pl.topPad - totalH) / 2;
+            const int y0 = bodyTop + pl.topPad + kPadTop;       // top aligned, like the cards of the main tab
             int i = 0;
             for (auto* k : ks)
             {

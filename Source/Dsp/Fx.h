@@ -901,6 +901,11 @@ private:
 // (above the Down threshold) and quiet parts UP (below the Up threshold, not below the noise floor). Depth scales both,
 // Time sets the speed of the detectors (the low band is a little slower, the high band a little faster).
 // Sets (detectors): 0 low, 1 mid, 2 high, 3 single band. All sets use the same thresholds; every set has its own gain.
+// Against clipping: (1) the audio path is delayed by kLookMs (look-ahead) and a second, fast detector (fast attack, the same release) removes
+// the boost of the quiet-part compression BEFORE a loud onset arrives, even when the Time knob is slow (the Down compression still follows the
+// Time knob); (2) the release is never shorter than a few periods of the lowest frequency of the band, so the gain does not follow the waveform
+// of bass notes (that distortion was audible with a fast Time); (3) the wet signal goes through a soft limiter that never exceeds 0 dBFS.
+// The dry signal of the Mix knob is delayed by the same look-ahead, so dry and wet stay in phase.
 class MultibandComp
 {
 public:
@@ -911,6 +916,10 @@ public:
     {
         sr = sampleRate;
         smooth = coefMs (sr, 10.f);
+        aFast = coefMs (sr, kFastAtkMs);
+        lookN = std::max (1, (int) std::lround (kLookMs * 0.001 * sr));
+        for (auto& set : dly) for (auto& d : set) d.setSize (lookN);
+        for (auto& d : dryDly) d.setSize (lookN);
         timeT = -1.f;
         lastX1 = lastX2 = -1.f;
         single = false;
@@ -926,7 +935,9 @@ public:
         for (auto& ch : xo)
             for (auto* arr : { &ch.lp1, &ch.hp1, &ch.lp2a, &ch.hp2a, &ch.lp2r, &ch.hp2r })
                 for (auto& b : *arr) { b.z1 = 0.0; b.z2 = 0.0; }
-        for (int k = 0; k < kSets; ++k) { env[k] = 0.f; gr[k] = 0.f; lv[k] = -120.f; }
+        for (int k = 0; k < kSets; ++k) { env[k] = 0.f; envF[k] = 0.f; gr[k] = 0.f; lv[k] = -120.f; }
+        for (auto& set : dly) for (auto& d : set) d.clear();
+        for (auto& d : dryDly) d.clear();
         agIn = agOut = 0.f; agGain = 1.f;
     }
 
@@ -956,18 +967,25 @@ public:
         }
 
         const float t = lim (p.cpTime, 0.f, 1.f);
-        if (t != timeT)
+        float f1 = lim (p.cpX1, 20.f, 2000.f);
+        float f2 = lim (p.cpX2, 200.f, (float) (sr * 0.4));
+        f2 = std::max (f2, f1 * 1.5f);
+        const bool xoChanged = std::fabs (f1 - lastX1) > 0.001f * lastX1 || std::fabs (f2 - lastX2) > 0.001f * lastX2 || lastX1 < 0.f;
+        if (t != timeT || xoChanged)
         {
             timeT = t;
             const float atk = 0.5f + t * 24.5f, rel = 15.f + t * 285.f;          // ms
             static const float mul[kSets] = { 2.f, 1.f, 0.5f, 1.f };
-            for (int k = 0; k < kSets; ++k) { aAtk[k] = coefMs (sr, atk * mul[k]); aRel[k] = coefMs (sr, rel * mul[k]); }
+            // lowest frequency of each set: the release must cover a few periods of it, otherwise the gain follows the waveform (distortion)
+            const float lowHz[kSets] = { std::max (20.f, f1 * 0.5f), f1, f2, 40.f };
+            for (int k = 0; k < kSets; ++k)
+            {
+                const float relMs = std::max (rel * mul[k], 3000.f / lowHz[k]);
+                aAtk[k] = coefMs (sr, atk * mul[k]);
+                aRel[k] = coefMs (sr, relMs);
+            }
         }
-
-        float f1 = lim (p.cpX1, 20.f, 2000.f);
-        float f2 = lim (p.cpX2, 200.f, (float) (sr * 0.4));
-        f2 = std::max (f2, f1 * 1.5f);
-        if (std::fabs (f1 - lastX1) > 0.001f * lastX1 || std::fabs (f2 - lastX2) > 0.001f * lastX2 || lastX1 < 0.f)
+        if (xoChanged)
         {
             lastX1 = f1; lastX2 = f2;
             for (auto& ch : xo)
@@ -1000,8 +1018,8 @@ public:
             const double xl = (double) l * (double) inS, xr = (double) r * (double) inS;
             const float det = (float) std::max (std::fabs (xl), std::fabs (xr));
             const double gain = (double) dbToGain (detect (3, det)) * (double) gainS[3];
-            ol = xl * gain;
-            orr = xr * gain;
+            ol = dly[3][0].process (xl) * gain;       // the audio is delayed, the detector sees the signal now (look-ahead)
+            orr = dly[3][1].process (xr) * gain;
             autoGain (0.5 * (xl * xl + xr * xr) * (double) gainS[3] * (double) gainS[3], ol, orr);
         }
         else
@@ -1022,14 +1040,15 @@ public:
                 ref += 0.5 * (bl[k] * bl[k] + br[k] * br[k]) * (double) gainS[k] * (double) gainS[k];
                 const float det = (float) std::max (std::fabs (bl[k]), std::fabs (br[k]));
                 const double gain = (double) dbToGain (detect (k, det)) * (double) gainS[k];
-                ol += bl[k] * gain;
-                orr += br[k] * gain;
+                ol += dly[k][0].process (bl[k]) * gain;
+                orr += dly[k][1].process (br[k]) * gain;
             }
             autoGain (ref, ol, orr);
         }
-        const float wl = (float) (ol * (double) outS), wr = (float) (orr * (double) outS);
-        l += (wl - l) * mixS;
-        r += (wr - r) * mixS;
+        const double dryL = dryDly[0].process ((double) l), dryR = dryDly[1].process ((double) r);   // the dry signal has the same delay
+        const float wl = softLimit (ol * (double) outS), wr = softLimit (orr * (double) outS);
+        l = (float) (dryL + ((double) wl - dryL) * (double) mixS);
+        r = (float) (dryR + ((double) wr - dryR) * (double) mixS);
     }
 
 private:
@@ -1048,13 +1067,31 @@ private:
         orr *= (double) agGain;
     }
 
+    // Soft limiter of the wet signal: untouched up to 0.9, then a smooth knee towards 1.0 (never above 0 dBFS). Not finite -> 0.
+    static float softLimit (double x) noexcept
+    {
+        if (! std::isfinite (x)) return 0.f;
+        constexpr double T = 0.9;
+        const double a = std::fabs (x);
+        if (a <= T) return (float) x;
+        const double o = T + (1.0 - T) * std::tanh ((a - T) / (1.0 - T));
+        return (float) (x < 0.0 ? -o : o);
+    }
+
     // level detector and static curve of one set; returns the gain in dB
+    // env: follows the Time knob. envF: fast attack, the same release. The boost of the Up compression is limited by envF, so it is gone
+    // before a loud onset (the look-ahead delay gives the fast attack the time to finish); the reduction of the Down compression comes from env.
     float detect (int k, float det) noexcept
     {
         env[k] += (det - env[k]) * (det > env[k] ? aAtk[k] : aRel[k]);
+        envF[k] += (det - envF[k]) * (det > envF[k] ? aFast : aRel[k]);
         if (! std::isfinite (env[k])) env[k] = 0.f;
+        if (! std::isfinite (envF[k])) envF[k] = 0.f;
         const float lev = 20.f * std::log10 (env[k] + 1.0e-9f);
-        const float g = CompCurve::gainDb (lev, dnS[k], upS[k], depthS);
+        const float levF = 20.f * std::log10 (std::max (envF[k], env[k]) + 1.0e-9f);
+        float g = CompCurve::gainDb (lev, dnS[k], upS[k], depthS);
+        if (g > 0.f)
+            g = std::min (g, std::max (0.f, CompCurve::gainDb (levF, dnS[k], upS[k], depthS)));
         lv[k] = lev;
         gr[k] = g;
         return g;
@@ -1080,10 +1117,32 @@ private:
         out[2] = run (s.hp2r, r);
     }
 
+    // fixed delay (look-ahead) of the audio path
+    struct Delay
+    {
+        std::vector<double> buf;
+        int pos = 0;
+        void setSize (int n) { buf.assign ((size_t) std::max (1, n), 0.0); pos = 0; }
+        void clear() { std::fill (buf.begin(), buf.end(), 0.0); pos = 0; }
+        double process (double x) noexcept
+        {
+            const double y = buf[(size_t) pos];
+            buf[(size_t) pos] = x;
+            if (++pos >= (int) buf.size()) pos = 0;
+            return y;
+        }
+    };
+
+    static constexpr float kLookMs = 1.5f, kFastAtkMs = 0.4f;     // look-ahead time, attack of the fast detector
+
     double sr = 44100.0;
     bool single = false;
+    int lookN = 1;
+    float aFast = 0.1f;
     std::array<Split, 2> xo;
-    float env[kSets] = {}, gr[kSets] = {}, lv[kSets] = { -120.f, -120.f, -120.f, -120.f };
+    std::array<std::array<Delay, 2>, kSets> dly;
+    std::array<Delay, 2> dryDly;
+    float env[kSets] = {}, envF[kSets] = {}, gr[kSets] = {}, lv[kSets] = { -120.f, -120.f, -120.f, -120.f };
     float aAtk[kSets] = { 0.01f, 0.01f, 0.01f, 0.01f }, aRel[kSets] = { 0.001f, 0.001f, 0.001f, 0.001f };
     float gainT[kSets] = { 1.f, 1.f, 1.f, 1.f }, gainS[kSets] = { 1.f, 1.f, 1.f, 1.f };
     float dnT[kSets] = { -14.f, -14.f, -14.f, -14.f }, dnS[kSets] = { -14.f, -14.f, -14.f, -14.f };

@@ -59,7 +59,7 @@ OtoEditor::OtoEditor (OtoProcessor& p)
     bar.onAdd = [this] { menu.hide(); doAdd(); };
     menu.onPick = [this] (int id)
     {
-        enum { kCopy = 1, kPaste, kDuplicate, kDelete, kToggle, kAddPh = 10, kDelPh, kAutoPh, kWsBase = 20, kFxAddBase = 40, kFxLeft = 60, kFxRight, kFxRemove, kFxCopy, kFxPaste, kFxDuplicate };
+        enum { kCopy = 1, kPaste, kDuplicate, kDelete, kToggle, kAddPh = 10, kDelPh, kAutoPh, kResetPh, kWsBase = 20, kFxAddBase = 40, kFxLeft = 60, kFxRight, kFxRemove, kFxCopy, kFxPaste, kFxDuplicate };
         if (id > kFxAddBase && id < kFxAddBase + oto::fxkind::count) { fxPage.addFx (id - kFxAddBase); grabKeyboardFocus(); return; }
         if (id == kFxLeft)   { fxPage.moveFx (ctxFx, ctxFx - 1); grabKeyboardFocus(); return; }
         if (id == kFxRight)  { fxPage.moveFx (ctxFx, ctxFx + 1); grabKeyboardFocus(); return; }
@@ -73,6 +73,7 @@ OtoEditor::OtoEditor (OtoProcessor& p)
             case kAddPh:     pages[(size_t) ctxOsc]->addPlayheadAt (ctxNorm); break;
             case kDelPh:     pages[(size_t) ctxOsc]->deletePlayheadAt (ctxHit); break;
             case kAutoPh:    proc.autoSlice (ctxOsc); break;
+            case kResetPh:   proc.setSlices (ctxOsc, {}); break;      // remove every Playhead
             case kToggle:    toggleOscOn (selected); break;
             case kCopy:      copyCurrent();      break;
             case kPaste:     pasteCurrent();     break;
@@ -450,16 +451,20 @@ void OtoEditor::showFxAddMenu (juce::Point<int> posInCanvas)
     const bool room = fxPage.getCount() < oto::kMaxFx;
     using M = oto::ui::OscMenu;
     menu.show (canvas.getLocalBounds(), posInCanvas,
-               { M::entry (kFxAddBase + oto::fxkind::dist, "Distortion", "", room),
-                 M::entry (kFxAddBase + oto::fxkind::phaser, "Phaser", "", room),
+               { M::heading ("Dynamics / EQ"),
+                 M::entry (kFxAddBase + oto::fxkind::eq, "Parametric EQ", "", room),
+                 M::entry (kFxAddBase + oto::fxkind::compressor, "Compressor", "", room),
+                 M::entry (kFxAddBase + oto::fxkind::transient, "Transient Shaper", "", room),
+                 M::heading ("Distortion"),
+                 M::entry (kFxAddBase + oto::fxkind::dist, "Distortion", "", room),
+                 M::heading ("Modulation"),
                  M::entry (kFxAddBase + oto::fxkind::chorus, "Vintage Chorus", "", room),
+                 M::entry (kFxAddBase + oto::fxkind::flanger, "Flanger", "", room),
+                 M::entry (kFxAddBase + oto::fxkind::phaser, "Phaser", "", room),
+                 M::entry (kFxAddBase + oto::fxkind::ringmod, "Ring Modulator", "", room),
+                 M::heading ("Space / Stereo"),
                  M::entry (kFxAddBase + oto::fxkind::reverb, "Reverb", "", room),
                  M::entry (kFxAddBase + oto::fxkind::delay, "Delay", "", room),
-                 M::entry (kFxAddBase + oto::fxkind::transient, "Transient Shaper", "", room),
-                 M::entry (kFxAddBase + oto::fxkind::eq, "Parametric EQ", "", room),
-                 M::entry (kFxAddBase + oto::fxkind::flanger, "Flanger", "", room),
-                 M::entry (kFxAddBase + oto::fxkind::ringmod, "Ring Modulator", "", room),
-                 M::entry (kFxAddBase + oto::fxkind::compressor, "Compressor", "", room),
                  M::entry (kFxAddBase + oto::fxkind::stereo, "Stereo Imager", "", room) });
 }
 
@@ -518,13 +523,14 @@ void OtoEditor::showWsMenu (juce::Point<int> posInCanvas)
 // Right click on the waveform of a Slicer OSC: same menu UI as the OSC tabs
 void OtoEditor::showPlayheadMenu (int index, juce::Point<int> posInCanvas, float norm, int hit, bool canAdd, bool canDelete)
 {
-    enum { kAddPh = 10, kDelPh, kAutoPh };
+    enum { kAddPh = 10, kDelPh, kAutoPh, kResetPh };
     ctxOsc = index; ctxNorm = norm; ctxHit = hit;
     menuShownMs = juce::Time::getMillisecondCounter();
     using M = oto::ui::OscMenu;
     menu.show (canvas.getLocalBounds(), posInCanvas,
                { M::entry (kAddPh, "Add Playhead", "", canAdd),
                  M::entry (kDelPh, "Delete Playhead", "", canDelete),
+                 M::entry (kResetPh, "Reset Playheads", "", ! proc.getSlices (index).empty()),
                  M::divider(),
                  M::entry (kAutoPh, "Auto Slice", "", true) });
 }

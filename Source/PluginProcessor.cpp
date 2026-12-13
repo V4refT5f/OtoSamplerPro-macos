@@ -524,7 +524,7 @@ void OtoProcessor::setStateInformation (const void* data, int size)
             const juce::Identifier kSlices (oscParamId ("slices", o));
             const auto sa = juce::StringArray::fromTokens (vt.getProperty (kSlices).toString(), " ", "");
             for (auto& t : sa) saved[(size_t) o].slices.push_back (t.getFloatValue());
-            saved[(size_t) o].hasSlices = ! saved[(size_t) o].slices.empty();   // projects of older versions: Playheads are placed automatically
+            saved[(size_t) o].hasSlices = vt.hasProperty (kSlices);   // an empty list (after Reset) is kept as it is
             vt.removeProperty (kSlices, nullptr);
         }
         vt.removeProperty (kData, nullptr);

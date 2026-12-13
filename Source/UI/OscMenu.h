@@ -15,7 +15,7 @@ public:
     {
         int id = 0;
         juce::String text, shortcut;
-        bool enabled = true, separator = false;
+        bool enabled = true, separator = false, header = false;
     };
 
     static Item entry (int id, const juce::String& text, const juce::String& shortcut, bool enabled)
@@ -24,6 +24,8 @@ public:
         return it;
     }
     static Item divider() { Item it; it.separator = true; return it; }
+    // group title (not selectable), e.g. the genre of the effects below it
+    static Item heading (const juce::String& text) { Item it; it.text = text; it.enabled = false; it.header = true; return it; }
 
     std::function<void (int)> onPick;
 
@@ -39,7 +41,7 @@ public:
         items = std::move (list);
         ys.clear();
         float y = (float) kPad + 8.f;
-        for (const auto& it : items) { ys.push_back (y); y += it.separator ? kSepH : kItemH; }
+        for (const auto& it : items) { ys.push_back (y); y += heightOf (it); }
         menuH = (int) std::lround (y - (float) kPad + 8.f);
 
         const int margin = 8;
@@ -113,6 +115,15 @@ public:
                 continue;
             }
 
+            if (it.header)
+            {
+                g.setColour (P.primary.withMultipliedAlpha (a * e));
+                g.setFont (font (10.5f, true));
+                g.drawText (it.text.toUpperCase(), juce::Rectangle<float> (box.getX() + 16.f, y + 4.f, box.getWidth() - 32.f, kHeadH - 4.f),
+                            juce::Justification::centredLeft, true);
+                continue;
+            }
+
             const float hlNear = juce::jlimit (0.f, 1.f, 1.f - std::abs (hlY.x - (ys[i] + 1.f)) / kItemH) * juce::jlimit (0.f, 1.f, hlA);
             const auto fg = it.enabled ? P.onSurface.interpolatedWith (P.onPrimaryContainer, hlNear) : P.onSurface.withAlpha (0.38f);
             const auto tr = juce::Rectangle<float> (box.getX() + 16.f, y, box.getWidth() - 32.f, kItemH);
@@ -167,17 +178,18 @@ public:
 
 private:
     static constexpr int kPad = 20, kMenuW = 184;       // kPad: room around the menu for the shadow and the spring overshoot
-    static constexpr float kItemH = 32.f, kSepH = 11.f;
+    static constexpr float kItemH = 32.f, kSepH = 11.f, kHeadH = 26.f;
+    static float heightOf (const Item& it) noexcept { return it.separator ? kSepH : (it.header ? kHeadH : kItemH); }
 
     juce::Rectangle<float> menuBox() const { return { (float) kPad, (float) kPad, (float) kMenuW, (float) menuH }; }
-    bool selectable (int i) const { return i >= 0 && i < (int) items.size() && items[(size_t) i].enabled && ! items[(size_t) i].separator; }
+    bool selectable (int i) const { return i >= 0 && i < (int) items.size() && items[(size_t) i].enabled && ! items[(size_t) i].separator && ! items[(size_t) i].header; }
 
     int itemAt (juce::Point<float> p) const
     {
         if (! menuBox().contains (p)) return -1;
         for (size_t i = 0; i < items.size(); ++i)
         {
-            const float h = items[i].separator ? kSepH : kItemH;
+            const float h = heightOf (items[i]);
             if (p.y >= ys[i] && p.y < ys[i] + h) return selectable ((int) i) ? (int) i : -1;
         }
         return -1;

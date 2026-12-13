@@ -24,7 +24,7 @@ public:
           kXfade (P (ids::loopXfade), "Xfade"),
           kVibRate (P (ids::vibRate), "Rate"), kVibDepth (P (ids::vibDepth), "Depth"), kVibDelay (P (ids::vibDelay), "Delay"),
           kGlide (P (ids::glide), "Glide"), kBend (P (ids::bendRange), "Bend"),
-          kDenoise (P (ids::denoise), "Denoise"),
+          kDenoise (P (ids::denoise), "Denoise"), kFormant (P (ids::formantShift), "Formant", true),
           kHp (P (ids::preHp), "HP Cutoff"), kLp (P (ids::preLp), "LP Cutoff"),
           kUniVoices (P (ids::uniVoices), "Voice"), kUniDetune (P (ids::uniDetune), "Detune"),
           swNormalize (P (ids::normalize), "Normalize"), swFormant (P (ids::formantHold), "Formant Hold"),
@@ -38,7 +38,7 @@ public:
         for (juce::Component* c : std::initializer_list<juce::Component*> {
                  &wave, &autoRootBtn, &segType, &kSens, &btnAutoSlice, &btnAddPlayhead, &btnDelPlayhead,
                  &kRoot, &kPitch, &kFine, &kVolume, &kStart, &kVel, &kA, &kD, &kS, &kR,
-                 &kXfade, &kVibRate, &kVibDepth, &kVibDelay, &kGlide, &kBend, &kDenoise, &kHp, &kLp, &kUniVoices, &kUniDetune,
+                 &kXfade, &kVibRate, &kVibDepth, &kVibDelay, &kGlide, &kBend, &kDenoise, &kFormant, &kHp, &kLp, &kUniVoices, &kUniDetune,
                  &swNormalize, &swFormant, &swSpeed, &swFlatten, &swLoop, &swMono, &swPre, &swOn, &filterView })
             addAndMakeVisible (c);
 
@@ -65,8 +65,8 @@ public:
         };
         btnDelPlayhead.onClick = [this]
         {
-            if (! wave.hasSelection()) { btnDelPlayhead.flash ("Select one"); return; }
-            if (! wave.deleteSelected()) btnDelPlayhead.flash ("Min 1");
+            if (proc.osc (idx).getSampleData() == nullptr) { btnDelPlayhead.flash ("No sample"); return; }
+            proc.setSlices (idx, {});      // Reset: remove every Playhead
         };
         applyMode (proc.osc (idx).isSlicer());
     }
@@ -180,8 +180,8 @@ public:
                 x += w + G;
             }
         };
-        split (rowA, { 504, 344, 284 }, { &cSample, &cEnv, &cPlay });
-        split (rowB, { 170, 264, 184, 184, 322 }, { &cLoop, &cVib, &cGlide, &cUni, &cPre });
+        split (rowA, { 504, 344, 364 }, { &cSample, &cEnv, &cPlay });
+        split (rowB, { 170, 264, 184, 184, 318 }, { &cLoop, &cVib, &cGlide, &cUni, &cPre });
 
         auto placeKnobs = [&] (juce::Rectangle<int> card, std::initializer_list<Knob*> ks)
         {
@@ -211,7 +211,14 @@ public:
             s->setBounds (cPlay.getX() + 16, y, 150, 32);
             y += 36;
         }
-        kDenoise.setTopLeftPosition (cPlay.getRight() - 12 - Knob::kWidth, cPlay.getY() + 38);
+        // Switches on the left, a thin divider, then Formant and Denoise in two equal cells on the right
+        playDivX = cPlay.getX() + 16 + 150 + 6;
+        {
+            const int kx0 = playDivX + 8, kx1 = cPlay.getRight() - 12;
+            const int cellW = (kx1 - kx0) / 2;
+            kFormant.setTopLeftPosition (kx0 + (cellW - kw) / 2, cPlay.getY() + 38);
+            kDenoise.setTopLeftPosition (kx0 + cellW + (cellW - kw) / 2, cPlay.getY() + 38);
+        }
 
         swNormalize.setBounds (cSample.getRight() - 12 - swNormalize.getIdealWidth(), cSample.getY() + 8, swNormalize.getIdealWidth(), 28);
         autoRootBtn.setBounds (swNormalize.getX() - 10 - 92, cSample.getY() + 8, 92, 28);
@@ -247,6 +254,9 @@ public:
         card (cGlide, "Glide");
         card (cUni, "Unison");
         card (cPre, "Pre-filter");
+
+        g.setColour (Pl.outlineVariant);
+        g.fillRect (playDivX, cPlay.getY() + 44, 1, cPlay.getHeight() - 64);
     }
 
 private:
@@ -256,10 +266,10 @@ private:
     const int idx;
 
     WaveformView wave;
-    TonalButton autoRootBtn { "Auto Root" }, btnAutoSlice { "Auto" }, btnAddPlayhead { "+ Add" }, btnDelPlayhead { "Delete" };
+    TonalButton autoRootBtn { "Auto Root" }, btnAutoSlice { "Auto" }, btnAddPlayhead { "+ Add" }, btnDelPlayhead { "Reset" };
     Knob kRoot, kPitch, kFine, kVolume, kStart, kVel;
     Knob kA, kD, kS, kR;
-    Knob kXfade, kVibRate, kVibDepth, kVibDelay, kGlide, kBend, kHp, kLp, kDenoise;
+    Knob kXfade, kVibRate, kVibDepth, kVibDelay, kGlide, kBend, kHp, kLp, kDenoise, kFormant;
     Knob kUniVoices, kUniDetune;
     ToggleSwitch swNormalize, swFormant, swSpeed, swFlatten, swLoop, swMono, swPre, swOn;
     FilterView filterView;
@@ -267,6 +277,7 @@ private:
     Knob kSens;             // Slicer: sensitivity of Auto
 
     juce::Rectangle<int> cSample, cEnv, cPlay, cLoop, cVib, cGlide, cUni, cPre;
+    int playDivX = 0;
     int lastVersion = -1, lastSliceVersion = -1, lastSliceSampleVersion = -1, lastSlicer = -1;
     std::vector<float> playheadBuf;
     std::unique_ptr<juce::FileChooser> chooser;

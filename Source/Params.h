@@ -60,6 +60,7 @@ inline constexpr const char* preOn = "preOn";
 inline constexpr const char* preHp = "preHp";
 inline constexpr const char* preLp = "preLp";
 
+inline constexpr const char* formantShift = "formantShift";   // formant shift in semitones (-12..+12), pitch stays
 inline constexpr const char* oscType = "oscType";       // 0 = Sampler, 1 = Slicer
 inline constexpr const char* sliceSens = "sliceSens";   // Slicer: sensitivity of the automatic Playhead placement
 inline constexpr const char* uniVoices = "uniVoices";
@@ -172,10 +173,10 @@ inline constexpr const char* fxDuckAmt = "fxDuckAmt";   // Ducking amount: used 
 namespace oto
 {
 // Every per-OSC parameter (used by copy / paste / reset)
-inline const std::array<const char*, 33> kOscParamIds = {
+inline const std::array<const char*, 34> kOscParamIds = {
     ids::oscOn, ids::volume, ids::pitch, ids::fine, ids::root, ids::normalize, ids::start, ids::velocity,
     ids::loopOn, ids::loopStart, ids::loopEnd, ids::loopXfade,
-    ids::formantHold, ids::speedHold, ids::denoise, ids::flatten,
+    ids::formantHold, ids::formantShift, ids::speedHold, ids::denoise, ids::flatten,
     ids::attack, ids::decay, ids::sustain, ids::release,
     ids::vibRate, ids::vibDepth, ids::vibDelay,
     ids::glide, ids::mono, ids::bendRange,
@@ -490,6 +491,9 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
         addBool (ids::formantHold, "Formant Hold", false);
         addBool (ids::speedHold, "Speed Hold", true);
         addBool (ids::flatten, "Pitch Flatten", false);
+        addFloat (ids::formantShift, "Formant Shift", { -12.f, 12.f, 0.01f }, 0.f,
+                  [=] (float v, int) { return sign (std::abs (v) < 0.05f ? 0.f : v) + String (std::abs (v) < 0.05f ? 0.f : v, 1) + " st"; },
+                  [] (const String& t) { return t.getFloatValue(); });
         addFloat (ids::denoise, "Denoise", { 0.f, 1.f, 0.01f }, 0.f,
                   [] (float v, int) { return String (juce::roundToInt (v * 100.f)) + " %"; }, parsePct);
 

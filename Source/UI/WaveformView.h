@@ -172,9 +172,7 @@ public:
         juce::String info = juce::String (sec, 2) + " s   " + juce::String (s.sampleRate / 1000.0, 1) + " kHz   "
                             + (s.channels.size() > 1 ? "Stereo" : "Mono") + "   ";
         if (slicerMode) info += juce::String ((int) slices.size()) + " playheads";
-        else            info += juce::String ((int) std::count (s.map.voiced.begin(), s.map.voiced.end(), (uint8_t) 1)) + " pitch marks"
-                                + "   harmonic " + juce::String (juce::roundToInt (s.harmonicity * 100.f)) + " %";
-        info += s.samplerMode ? "   auto: Sampler" : "   auto: Voice";
+        else            info += juce::String ((int) std::count (s.map.voiced.begin(), s.map.voiced.end(), (uint8_t) 1)) + " pitch marks";
         if (viewSpan < 0.9999) info += "   zoom x" + juce::String (1.0 / viewSpan, viewSpan < 0.1 ? 0 : 1);
         g.drawText (info, getLocalBounds().withTrimmedLeft (16).withTrimmedBottom (4), juce::Justification::bottomLeft);
 
