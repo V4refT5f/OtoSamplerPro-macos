@@ -11,8 +11,8 @@ OtoProcessor::OtoProcessor()
     pOscCount = apvts.getRawParameterValue (ids::oscCount);
     for (int s = 0; s < kMaxFx; ++s)
     {
-        auto g = [this, s] (const char* id) { return apvts.getRawParameterValue (fxParamId (id, s)); };
-        pFxType[s] = g (ids::fxType);
+        auto g = [this, s] (const char* id) { return mods.param (fxParamId (id, s)); };
+        pFxType[s] = apvts.getRawParameterValue (fxParamId (ids::fxType, s));
         fxp[(size_t) s] = { g (ids::fxDistOn), g (ids::fxDistType), g (ids::fxDistDrive), g (ids::fxDistBody), g (ids::fxDistWarm),
                             g (ids::fxDistTone), g (ids::fxDistMix),
                             g (ids::fxAgOn),
@@ -38,7 +38,7 @@ OtoProcessor::OtoProcessor()
                             g (ids::fxSiOut), g (ids::fxSiMix) };
     }
     for (int i = 0; i < kMaxOsc; ++i)
-        units[(size_t) i] = std::make_unique<OscUnit> (apvts, i, pool);
+        units[(size_t) i] = std::make_unique<OscUnit> (apvts, mods, i, pool);
     fx.prepare (44100.0);
     startTimerHz (20);
 }
@@ -59,6 +59,7 @@ void OtoProcessor::prepareToPlay (double sr, int)
 {
     for (auto& u : units) u->prepare (sr);
     fx.prepare (sr);
+    mods.prepare (sr);
 }
 
 double OtoProcessor::getTailLengthSeconds() const
@@ -135,7 +136,7 @@ oto::FxParams OtoProcessor::readFxParams (int slot) const
     p.tsMix = q.tsMix->load();
     p.tsOutDb = q.tsOut->load();
     p.eqOn = kind == fxkind::eq && q.eqOn->load() > 0.5f;
-    auto readEqBand = [] (EqBand& b, const std::atomic<float>* t, const std::atomic<float>* f, const std::atomic<float>* gn, const std::atomic<float>* qq)
+    auto readEqBand = [] (EqBand& b, const ModParam* t, const ModParam* f, const ModParam* gn, const ModParam* qq)
     {
         b.type = juce::jlimit (0, 4, (int) std::lround (t->load()));
         b.hz = f->load();
@@ -326,7 +327,9 @@ int OtoProcessor::pasteFx()
 int OtoProcessor::duplicateFx (int slot)
 {
     if (slot < 0 || slot >= getFxCount()) return -1;
-    return appendFxClip (makeFxClip (slot));
+    const int made = appendFxClip (makeFxClip (slot));
+    if (made >= 0) mods.copySlot (kFxSlotParamIds, slot, made);
+    return made;
 }
 
 void OtoProcessor::removeFx (int slot)
@@ -335,6 +338,7 @@ void OtoProcessor::removeFx (int slot)
     if (slot < 0 || slot >= n) return;
     for (int i = slot; i + 1 < n; ++i) copyFxSlot (i + 1, i);
     resetFxSlot (n - 1);
+    mods.remapSlots (kFxSlotParamIds, [slot] (int s) { return s == slot ? -1 : (s > slot ? s - 1 : s); });
     updateHostDisplay (ChangeDetails().withNonParameterStateChanged (true));
 }
 
@@ -344,6 +348,11 @@ void OtoProcessor::moveFx (int from, int to)
     if (from < 0 || from >= n || to < 0 || to >= n || from == to) return;
     const int dir = to > from ? 1 : -1;
     for (int i = from; i != to; i += dir) swapFxSlots (i, i + dir);
+    mods.remapSlots (kFxSlotParamIds, [from, to, dir] (int s)
+    {
+        if (s == from) return to;
+        return (s - from) * dir > 0 && (to - s) * dir >= 0 ? s - dir : s;
+    });
     updateHostDisplay (ChangeDetails().withNonParameterStateChanged (true));
 }
 
@@ -410,7 +419,7 @@ int OtoProcessor::addOsc (int copyFrom)
 {
     const int n = getOscCount();
     if (n >= kMaxOsc) return -1;
-    if (copyFrom >= 0 && copyFrom < n) applyClip (n, makeClip (copyFrom));
+    if (copyFrom >= 0 && copyFrom < n) { applyClip (n, makeClip (copyFrom)); mods.copySlot (kOscParamIds, copyFrom, n); }
     else                               resetOsc (n);
     setOscCount (n + 1);
     return n;
@@ -424,6 +433,7 @@ bool OtoProcessor::removeOsc (int index)
         applyClip (i, makeClip (i + 1));
     setOscCount (n - 1);
     resetOsc (n - 1);
+    mods.remapSlots (kOscParamIds, [index] (int s) { return s == index ? -1 : (s > index ? s - 1 : s); });
     return true;
 }
 
@@ -448,38 +458,83 @@ void OtoProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuf
 
     const int count = getOscCount();
     for (int o = 0; o < kMaxOsc; ++o) units[(size_t) o]->setEnabled (o < count);
-    for (int o = 0; o < count; ++o) units[(size_t) o]->beginBlock();
 
     keyboardState.processNextMidiBuffer (midi, 0, numSamples, true);   // on-screen keyboard -> MIDI
 
-    auto renderAll = [&] (int start, int num)
+    const bool modulating = mods.beginBlock();
+    {   // song position for the Sync LFOs
+        bool playing = false;
+        double seconds = 0.0;
+        if (auto* head = getPlayHead())
+            if (const auto pos = head->getPosition())
+            {
+                if (const auto s = pos->getTimeInSeconds()) { seconds = *s; playing = pos->getIsPlaying(); }
+                else if (const auto q = pos->getPpqPosition(); q && pos->getBpm() && *pos->getBpm() > 1.0)
+                {
+                    seconds = *q * 60.0 / *pos->getBpm();
+                    playing = pos->getIsPlaying();
+                }
+            }
+        mods.setTransport (playing, seconds);
+    }
+    const bool hasFx = buffer.getNumChannels() >= 1;
+    auto processFx = [&] (int start, int num)
     {
-        for (int o = 0; o < count; ++o) units[(size_t) o]->render (buffer, start, num);
+        if (! hasFx || num <= 0) return;
+        std::array<FxParams, kMaxFx> fp;
+        for (int s = 0; s < kMaxFx; ++s) fp[(size_t) s] = readFxParams (s);
+        fx.process (buffer.getWritePointer (0) + start,
+                    buffer.getNumChannels() > 1 ? buffer.getWritePointer (1) + start : nullptr, num, fp);
     };
 
+    // The block is cut at every MIDI event and, while something is modulated, every kChunk samples
+    auto it = midi.begin();
+    const auto end = midi.end();
     int pos = 0;
-    for (const auto meta : midi)
+    do
     {
-        const int t = juce::jlimit (0, numSamples, meta.samplePosition);
-        if (t > pos) { renderAll (pos, t - pos); pos = t; }
-        const auto msg = meta.getMessage();
+        const auto first = it;
+        while (it != end && juce::jlimit (0, numSamples, (*it).samplePosition) <= pos)
+        {
+            mods.handleMidi ((*it).getMessage());
+            ++it;
+        }
+        int next = modulating ? juce::jmin (numSamples, pos + mod::kChunk) : numSamples;
+        if (it != end) next = juce::jmin (next, juce::jlimit (0, numSamples, (*it).samplePosition));
+        const int num = next - pos;
+
+        mods.advance (num);
+        for (int o = 0; o < count; ++o) units[(size_t) o]->beginBlock();
+        for (auto e = first; e != it; ++e)
+        {
+            const auto msg = (*e).getMessage();
+            for (int o = 0; o < count; ++o) units[(size_t) o]->handleMidi (msg);
+        }
+        for (int o = 0; o < count; ++o) units[(size_t) o]->render (buffer, pos, num);
+        if (modulating) processFx (pos, num);
+        pos = next;
+    }
+    while (pos < numSamples);
+
+    // events at the very end of the block
+    for (; it != end; ++it)
+    {
+        const auto msg = (*it).getMessage();
+        mods.handleMidi (msg);
         for (int o = 0; o < count; ++o) units[(size_t) o]->handleMidi (msg);
     }
-    renderAll (pos, numSamples - pos);
 
     for (int o = 0; o < count; ++o) units[(size_t) o]->endBlock();
 
     // global effects on the summed output
-    std::array<FxParams, kMaxFx> fp;
-    for (int s = 0; s < kMaxFx; ++s) fp[(size_t) s] = readFxParams (s);
-    if (buffer.getNumChannels() >= 2) fx.process (buffer.getWritePointer (0), buffer.getWritePointer (1), numSamples, fp);
-    else if (buffer.getNumChannels() == 1) fx.process (buffer.getWritePointer (0), nullptr, numSamples, fp);
+    if (! modulating) processFx (0, numSamples);
 }
 
 // ======================= state =======================
 void OtoProcessor::getStateInformation (juce::MemoryBlock& dest)
 {
     auto state = apvts.copyState();
+    mods.save (state);
     for (int s = 0; s < kMaxFx; ++s)
     {
         // "x0 y0 x1 y1 ..."
@@ -509,6 +564,7 @@ void OtoProcessor::setStateInformation (const void* data, int size)
     auto xml = getXmlFromBinary (data, size);
     if (xml == nullptr || ! xml->hasTagName (apvts.state.getType())) return;
     auto vt = juce::ValueTree::fromXml (*xml);
+    mods.load (vt);   // also removes its properties from the tree
 
     struct Saved { juce::String b64, path, name; std::vector<float> slices; bool hasSlices = false; };
     std::array<Saved, kMaxOsc> saved;

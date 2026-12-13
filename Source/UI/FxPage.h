@@ -270,7 +270,7 @@ private:
     int kind = 0, dragIdx = -1, hotPoint = -1;
     bool compact = true, hoverBox = false;
     float driveDb = 6.f, warmth = 0.f;
-    juce::ParameterAttachment aOn, aType, aDrive, aWarm;
+    LiveAtt aOn, aType, aDrive, aWarm;
 };
 
 // ------------------------- phaser: frequency response with the moving notches -------------------------
@@ -366,7 +366,7 @@ private:
     bool isOn = false;
     int nStages = 8;
     float centerHz = 800.f, depth_ = 0.6f, feedback = 0.4f, mixAmt = 0.5f, lfoNow = 0.f;
-    juce::ParameterAttachment aOn, aCenter, aDepth, aFb, aStages, aMix;
+    LiveAtt aOn, aCenter, aDepth, aFb, aStages, aMix;
 };
 
 // ------------------------- reverb: decay curve + ducking in one graph -------------------------
@@ -463,7 +463,7 @@ private:
     bool isOn = false, duckOn = true;
     float decaySec = 1.8f, preSec = 0.02f, lvl = 0.f, gain = 1.f;
     const float thrDb = FxParams().duckThrDb;   // fixed detector threshold
-    juce::ParameterAttachment aOn, aDecay, aPre, aDuck;
+    LiveAtt aOn, aDecay, aPre, aDuck;
 };
 
 // ------------------------- delay: the echoes and the ducking -------------------------
@@ -566,7 +566,7 @@ private:
     bool isOn = false, duckOn = true;
     float timeMs = 350.f, feedback = 0.4f, wet = 0.35f, pingPong = 0.f, lvl = 0.f, gain = 1.f;
     const float thrDb = FxParams().duckThrDb;   // fixed detector threshold
-    juce::ParameterAttachment aOn, aTime, aFb, aLevel, aPing, aDuck;
+    LiveAtt aOn, aTime, aFb, aLevel, aPing, aDuck;
 };
 
 // ------------------------- transient shaper: a drum hit before and after -------------------------
@@ -670,7 +670,7 @@ private:
     bool isOn = false, dirty = true;
     float att = 0.f, sus = 0.f, spd = 0.5f, mixV = 1.f, peak = 1.f, live = 0.f, shown = 0.f;
     std::array<float, kN> orig {}, shaped {};
-    juce::ParameterAttachment aOn, aAtt, aSus, aSpd, aMix;
+    LiveAtt aOn, aAtt, aSus, aSpd, aMix;
 };
 
 // ------------------------- parametric EQ: frequency response and band editor -------------------------
@@ -699,7 +699,7 @@ public:
                 else if (j == 1) cb = [this, bd] (float v) { bd->hz = v; repaint(); };
                 else if (j == 2) cb = [this, bd] (float v) { bd->db = v; repaint(); };
                 else             cb = [this, bd] (float v) { bd->q = v; repaint(); };
-                atts[(size_t) idx (k, j)] = std::make_unique<juce::ParameterAttachment> (*params[(size_t) idx (k, j)], std::move (cb), nullptr);
+                atts[(size_t) idx (k, j)] = std::make_unique<LiveAtt> (*params[(size_t) idx (k, j)], std::move (cb), nullptr);
                 atts[(size_t) idx (k, j)]->sendInitialUpdate();
             }
         }
@@ -910,8 +910,8 @@ private:
     int selected = 0, hovered = -1, dragging = -1;
     bool dragGain = true;
     juce::Point<float> grab;
-    juce::ParameterAttachment aOn;
-    std::array<std::unique_ptr<juce::ParameterAttachment>, kBands * 4> atts;
+    LiveAtt aOn;
+    std::array<std::unique_ptr<LiveAtt>, kBands * 4> atts;
 };
 
 // ------------------------- flanger: comb filter response -------------------------
@@ -988,7 +988,7 @@ public:
 private:
     bool isOn = false;
     float delayMs = 2.f, depth_ = 0.7f, feedback = 0.5f, mixAmt = 0.5f, lfoNow = 0.f;
-    juce::ParameterAttachment aOn, aDelay, aDepth, aFb, aMix;
+    LiveAtt aOn, aDelay, aDepth, aFb, aMix;
 };
 
 // ------------------------- ring modulator: the multiplier (carrier) -------------------------
@@ -1048,7 +1048,7 @@ private:
     bool isOn = false;
     int waveIdx = 0;
     float biasAmt = 0.f;
-    juce::ParameterAttachment aOn, aWave, aBias;
+    LiveAtt aOn, aWave, aBias;
 };
 
 // ------------------------- compressor: band view (frequency axis) -------------------------
@@ -1071,12 +1071,12 @@ public:
     {
         for (int k = 0; k < 4; ++k)
         {
-            gainAtt[(size_t) k] = std::make_unique<juce::ParameterAttachment> (*gainP[(size_t) k], [this, k] (float v) { gain[k] = v; repaint(); }, nullptr);
+            gainAtt[(size_t) k] = std::make_unique<LiveAtt> (*gainP[(size_t) k], [this, k] (float v) { gain[k] = v; repaint(); }, nullptr);
             gainAtt[(size_t) k]->sendInitialUpdate();
         }
         for (int j = 0; j < 2; ++j)
         {
-            xAtt[(size_t) j] = std::make_unique<juce::ParameterAttachment> (*xP[(size_t) j], [this, j] (float v) { xo[j] = v; repaint(); }, nullptr);
+            xAtt[(size_t) j] = std::make_unique<LiveAtt> (*xP[(size_t) j], [this, j] (float v) { xo[j] = v; repaint(); }, nullptr);
             xAtt[(size_t) j]->sendInitialUpdate();
         }
         aOn.sendInitialUpdate();
@@ -1264,7 +1264,7 @@ private:
     static juce::String dbText (float v) { return (v >= 0.f ? "+" : "") + juce::String (v, 1) + " dB"; }
     static juce::String hzText (float f) { return f >= 1000.f ? juce::String (f / 1000.f, 2) + " kHz" : juce::String ((int) std::lround (f)) + " Hz"; }
 
-    static void setPart (juce::ParameterAttachment& a, juce::RangedAudioParameter& p, float v)
+    static void setPart (LiveAtt& a, juce::RangedAudioParameter& p, float v)
     {
         const auto range = p.getNormalisableRange();
         a.setValueAsPartOfGesture (range.snapToLegalValue (juce::jlimit (range.start, range.end, v)));
@@ -1331,9 +1331,9 @@ private:
     int hoverDot = -1, hoverX = -1, dragDot = -1, dragX = -1;
     float gain[4] = { 0.f, 0.f, 0.f, 0.f }, xo[2] = { 88.f, 2500.f }, shown[4] = { 0.f, 0.f, 0.f, 0.f };
     juce::Point<float> grab;
-    juce::ParameterAttachment aOn, aMode;
-    std::array<std::unique_ptr<juce::ParameterAttachment>, 4> gainAtt;
-    std::array<std::unique_ptr<juce::ParameterAttachment>, 2> xAtt;
+    LiveAtt aOn, aMode;
+    std::array<std::unique_ptr<LiveAtt>, 4> gainAtt;
+    std::array<std::unique_ptr<LiveAtt>, 2> xAtt;
 };
 
 // ------------------------- stereo imager: Mid / Side view -------------------------
@@ -1462,7 +1462,7 @@ private:
 
     static juce::String dbText (float v) { return v <= -17.95f ? juce::String ("-inf dB") : (v > 0.05f ? "+" : "") + juce::String (v, 1) + " dB"; }
 
-    static void setPart (juce::ParameterAttachment& a, juce::RangedAudioParameter& p, float v)
+    static void setPart (LiveAtt& a, juce::RangedAudioParameter& p, float v)
     {
         if (std::abs (v) < 0.4f) v = 0.f;                       // a little magnet at "no change"
         const auto range = p.getNormalisableRange();
@@ -1482,7 +1482,7 @@ private:
     juce::Point<float> dotPos() const { return { xOf (side), yOf (mid) }; }
 
     juce::RangedAudioParameter *midP, *sideP;
-    juce::ParameterAttachment aOn, aMid, aSide;
+    LiveAtt aOn, aMid, aSide;
     bool isOn = false, hover = false, dragging = false;
     float mid = 0.f, side = 0.f, shownM = -120.f, shownS = -120.f;
     juce::Point<float> grab;
@@ -2049,11 +2049,7 @@ public:
             const float textA = vis * (0.5f + 0.5f * om);
             const auto textCol = P.onSurfaceVariant.interpolatedWith (P.onPrimaryContainer, sm);
 
-            // grip
-            g.setColour (textCol.withMultipliedAlpha (vis * (0.45f + 0.3f * hv)));
-            for (int cx = 0; cx < 2; ++cx)
-                for (int cy = 0; cy < 3; ++cy)
-                    g.fillEllipse (r.getX() + 14.f + (float) cx * 5.f - 1.5f, r.getCentreY() + ((float) cy - 1.f) * 5.5f - 1.5f, 3.f, 3.f);
+            drawGripDots (g, r.getX() + 14.f, r.getCentreY(), textCol.withMultipliedAlpha (vis * (0.45f + 0.3f * hv)));
 
             // name
             g.setColour (textCol.withMultipliedAlpha (textA));
@@ -2066,20 +2062,7 @@ public:
             ToggleSwitch::drawSwitch (g, pw, om, powGrow[(size_t) i].x, vis);
 
             // remove cross
-            {
-                const auto c = crossRect (r).getCentre();
-                const float hx = (hoverUnit == i && hoverPart == 2) ? 1.f : 0.f;
-                if (hx > 0.f)
-                {
-                    g.setColour (textCol.withAlpha (0.16f * vis));
-                    g.fillEllipse (c.x - 10.f, c.y - 10.f, 20.f, 20.f);
-                }
-                g.setColour (textCol.withMultipliedAlpha (vis * (0.6f + 0.4f * hx)));
-                juce::Path x;
-                x.startNewSubPath (c.x - 3.6f, c.y - 3.6f); x.lineTo (c.x + 3.6f, c.y + 3.6f);
-                x.startNewSubPath (c.x - 3.6f, c.y + 3.6f); x.lineTo (c.x + 3.6f, c.y - 3.6f);
-                g.strokePath (x, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-            }
+            drawRemoveCross (g, crossRect (r).getCentre(), textCol, (hoverUnit == i && hoverPart == 2) ? 1.f : 0.f, vis);
         };
 
         for (int i = 0; i < n; ++i)
@@ -2091,42 +2074,7 @@ public:
             const float vis = juce::jlimit (0.f, 1.f, addGrow.x);
             const auto r = juce::Rectangle<float> (0.f, addY.x - scrollS.x, (float) getWidth(), kRowH);
             if (vis >= 0.01f && r.getBottom() > 0.f && r.getY() < (float) getHeight())
-            {
-                const float hm = addHover;
-                g.saveState();
-                g.addTransform (juce::AffineTransform::scale (addPress.x, addPress.x, r.getCentreX(), r.getCentreY()));
-                const float rad = r.getHeight() * 0.5f;
-                g.setColour (P.container.interpolatedWith (P.primaryContainer, hm).withMultipliedAlpha (vis));
-                g.fillRoundedRectangle (r, rad);
-                g.setColour (P.outline.withMultipliedAlpha (vis * (1.f - hm)));
-                {
-                    juce::Path outline;
-                    outline.addRoundedRectangle (r.reduced (0.5f), rad - 0.5f);
-                    const float dashes[] = { 5.f, 4.f };
-                    juce::Path dashed;
-                    juce::PathStrokeType (1.2f).createDashedStroke (dashed, outline, dashes, 2);
-                    g.fillPath (dashed);
-                }
-                const auto font13 = font (13.f, true);
-                const juce::String label = "Add";
-                const float textW = juce::GlyphArrangement::getStringWidth (font13, label);
-                const float iconW = 14.f, gap = 8.f;
-                const float x0 = r.getCentreX() - (iconW + gap + textW) * 0.5f;
-                const auto ic = juce::Point<float> (x0 + iconW * 0.5f, r.getCentreY());
-                g.setColour (P.onSurfaceVariant.interpolatedWith (P.onPrimaryContainer, hm).withMultipliedAlpha (vis));
-                for (int k = 0; k < 2; ++k)
-                {
-                    const float a = plusRot.x + (float) k * juce::MathConstants<float>::halfPi;
-                    const float dx = std::cos (a) * 6.f, dy = std::sin (a) * 6.f;
-                    juce::Path arm;
-                    arm.startNewSubPath (ic.x - dx, ic.y - dy);
-                    arm.lineTo (ic.x + dx, ic.y + dy);
-                    g.strokePath (arm, juce::PathStrokeType (2.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-                }
-                g.setFont (font13);
-                g.drawText (label, juce::Rectangle<float> (x0 + iconW + gap, r.getY(), textW + 4.f, r.getHeight()), juce::Justification::centredLeft);
-                g.restoreState();
-            }
+                drawAddBar (g, r, addHover, plusRot.x, addPress.x, vis);
         }
 
         // scroll bar

@@ -4,6 +4,7 @@
 #include "Params.h"
 #include "OscUnit.h"
 #include "Dsp/Fx.h"
+#include "Mod/ModMatrix.h"
 
 class OtoProcessor : public juce::AudioProcessor,
                      private juce::Timer
@@ -79,6 +80,7 @@ public:
     int  duplicateFx (int slot);
 
     juce::AudioProcessorValueTreeState apvts;
+    oto::ModMatrix mods { apvts };     // must be declared after apvts and before the OSC units
 
 private:
     struct OscClip
@@ -110,7 +112,7 @@ private:
 
     struct FxPtrs
     {
-        std::atomic<float> *distOn, *distType, *distDrive, *distBody, *distWarm, *distTone, *distMix, *agOn,
+        const oto::ModParam *distOn, *distType, *distDrive, *distBody, *distWarm, *distTone, *distMix, *agOn,
             *phOn, *phRate, *phDepth, *phCenter, *phFeedback, *phStages, *phSpread, *phMix,
             *choI, *choII, *choMix, *choLevel, *choWidth,
             *revOn, *revLevel, *revSize, *revDecay, *revPre, *revDamp, *revLow, *revHigh, *revWidth,

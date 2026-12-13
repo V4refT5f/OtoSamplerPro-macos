@@ -2,6 +2,7 @@
 #pragma once
 #include "Common.h"
 #include "Dsp/Fx.h"
+#include "Mod/ModMatrix.h"
 
 namespace oto
 {
@@ -540,6 +541,53 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     // number of OSCs in use (not automatable, stored with the project)
     layout.add (std::make_unique<AudioParameterInt> (PID { ids::oscCount, 1 }, "OSC Count", 1, kMaxOsc, 1,
                 AudioParameterIntAttributes().withAutomatable (false)));
+
+    // ---- modulators: LFOs, envelopes, macros ----
+    auto modFloat = [&] (const String& id, const String& name, NormalisableRange<float> r, float def, ToText toText, float centre)
+    {
+        if (centre > 0.f) r.setSkewForCentre (centre);
+        layout.add (std::make_unique<AudioParameterFloat> (PID { id, 2 }, name, r, def,
+                    AudioParameterFloatAttributes().withStringFromValueFunction (toText)
+                        .withValueFromStringFunction ([] (const String& t)
+                        {
+                            const float v = t.getFloatValue();
+                            const auto s = t.trim().toLowerCase();
+                            if (s.endsWith ("%")) return v / 100.f;
+                            return s.endsWith ("s") && ! s.endsWith ("ms") ? v * 1000.f : v;
+                        })));
+    };
+    ToText modMs = [] (float v, int) { return v < 1000.f ? String (juce::roundToInt (v)) + " ms" : String (v / 1000.f, 2) + " s"; };
+    ToText modPct = [] (float v, int) { return String (juce::roundToInt (v * 100.f)) + " %"; };
+    ToText modHz = [] (float v, int) { return String (v, v >= 100.f ? 0 : (v >= 10.f ? 1 : 2)) + " Hz"; };
+    for (int i = 0; i < 4; ++i)
+    {
+        const String n (i), nm = "LFO" + String (i + 1) + " ";
+        // no unit suffix parsing for Hz: the number is used as it is
+        NormalisableRange<float> lfoHz (0.02f, 200.f, 0.01f);
+        lfoHz.setSkewForCentre (4.f);
+        layout.add (std::make_unique<AudioParameterFloat> (PID { "lfoRate" + n, 2 }, nm + "Rate",
+                    lfoHz, 1.f,
+                    AudioParameterFloatAttributes().withStringFromValueFunction (modHz)
+                        .withValueFromStringFunction ([] (const String& t) { return t.getFloatValue(); })));
+        modFloat ("lfoPhase" + n, nm + "Phase", { 0.f, 1.f, 0.01f }, 0.f, modPct, -1.f);
+        modFloat ("lfoRise" + n, nm + "Rise", { 0.f, 5000.f, 1.f }, 0.f, modMs, 600.f);
+        // Sync (default): the cycle is aligned to the host song position (restarts when the host starts or jumps).
+        // Trigger: every note restarts the cycle. The rate is in Hz (0.02 .. 200) in both modes.
+        layout.add (std::make_unique<AudioParameterChoice> (PID { "lfoMode" + n, 2 }, nm + "Mode", StringArray { "Sync", "Trigger" }, 0));
+    }
+    for (int i = 0; i < 4; ++i)
+    {
+        const String n (i), nm = "ENV" + String (i + 1) + " ";
+        modFloat ("envA" + n, nm + "Attack", { 1.f, 10000.f, 0.1f }, 10.f, modMs, 500.f);
+        modFloat ("envD" + n, nm + "Decay", { 1.f, 10000.f, 0.1f }, 500.f, modMs, 800.f);
+        modFloat ("envS" + n, nm + "Sustain", { 0.f, 1.f, 0.001f }, 0.f, modPct, -1.f);
+        modFloat ("envR" + n, nm + "Release", { 1.f, 10000.f, 0.1f }, 200.f, modMs, 800.f);
+        // ADSR (default), or a free curve that is drawn with points and plays once over "Length" at every note
+        layout.add (std::make_unique<AudioParameterChoice> (PID { "envMode" + n, 2 }, nm + "Mode", StringArray { "ADSR", "Curve" }, 0));
+        modFloat ("envLen" + n, nm + "Length", { 10.f, 20000.f, 1.f }, 1000.f, modMs, 1500.f);
+    }
+    for (int i = 0; i < 16; ++i)
+        modFloat ("macro" + String (i), "Macro " + String (i + 1), { 0.f, 1.f, 0.001f }, 0.f, modPct, -1.f);
 
     return layout;
 }

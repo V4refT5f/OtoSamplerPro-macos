@@ -10,9 +10,12 @@
 #include "UI/FxPage.h"
 #include "UI/WsEditor.h"
 #include "UI/VirtualKeyboard.h"
+#include "UI/ModPanel.h"
 
 class OtoEditor : public juce::AudioProcessorEditor,
                   public juce::FileDragAndDropTarget,
+                  public juce::DragAndDropContainer,
+                  public oto::ui::ModHost,
                   private juce::Timer
 {
 public:
@@ -28,8 +31,26 @@ public:
     bool isInterestedInFileDrag (const juce::StringArray&) override;
     void filesDropped (const juce::StringArray&, int, int) override;
 
+    // ---- modulation (ModHost) ----
+    oto::ModMatrix& mods() override { return proc.mods; }
+    void showModMenu (int source, const juce::String& paramId, juce::Component& from, juce::Point<int> pos) override;
+    void showModuleAddMenu (juce::Component& from, juce::Point<int> pos) override;
+    void showModuleMenu (int code, juce::Component& from, juce::Point<int> pos) override;
+    void showCurveMenu (int code, juce::Component& from, juce::Point<int> pos) override;
+    void openCurveEditor (int code) override;
+    void modsChanged() override;
+    void removeModule (int code) override;
+    void moduleActivated (int code) override { selectModule (code, true); }
+
+    // modulator selection: kNoPanel = shortcuts act on the OSC / insert, kPanel = panel clicked, no card selected
+    static constexpr int kNoPanel = -1, kPanel = -2;
+    int selectedModule = kNoPanel;
+    void selectModule (int code, bool scroll = false);
+    void pasteModule();
+
 private:
-    static constexpr int kBaseW = 1260, kBaseH = 580 + oto::ui::kBarH;
+    static constexpr int kMainW = 1260, kBaseW = kMainW + oto::ui::ModPanel::kWidth, kWaveExtra = 272, kBaseH = 580 + oto::ui::kBarH + kWaveExtra;   // the base form has a tall waveform area
+    static constexpr int kMinW = 900, kMaxW = 3840;
     static constexpr int kKbH = 108, kKbGap = 8;          // virtual keyboard height and the gap above it
     int baseH() const noexcept { return kBaseH + (kbVisible ? kKbH + kKbGap : 0); }
 
@@ -83,6 +104,10 @@ private:
     juce::RangedAudioParameter& P (const char* id) { return *proc.apvts.getParameter (id); }
 
     OtoProcessor& proc;
+    std::uint32_t lastModVersion = 0, lastModRevision = 0;
+    int mainW = kMainW;                      // canvas width left of the modulator panel
+    int ctxModSource = 0, ctxModule = 0, ctxCurve = 0;
+    juce::String ctxModParam;
     Canvas canvas;
     GripLookAndFeel gripLnf;
     juce::ComponentBoundsConstrainer constrainer;
@@ -103,12 +128,14 @@ private:
     oto::ui::WsOverlay wsOverlay;                // big Wave Shaper editor (blurs everything behind it)
     oto::ui::ModeSwitch modeSwitch { juce::StringArray { "Main", "FX" } };
     oto::ui::OptionsPanel panel;
+    oto::ui::ModPanel modPanel;
+    oto::ui::CurveOverlay curveOverlay;
 
     int selected = 0, lastCount = -1;
     std::array<bool, oto::kMaxOsc> lastOn { true, true, true };   // OSC power states last shown
     int startW = kBaseW, startH = kBaseH;
     bool fxMode = false;      // the FX page is shown instead of the OSC pages
-    bool kbVisible = false;   // the virtual keyboard is always hidden at start
+    bool kbVisible = true;    // the virtual keyboard is shown at start
     juce::String shownName;
     juce::String status;                    // short message shown on the right side of the OSC bar
     juce::uint32 statusUntil = 0;

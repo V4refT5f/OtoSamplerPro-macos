@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 cmake_minimum_required(VERSION 3.25)
 
-project(OtoSamplerPro VERSION 2.18.0 LANGUAGES C CXX)
+project(OtoSamplerPro VERSION 2.19.0 LANGUAGES C CXX)
 
 # CMake 4.x no longer accepts projects that ask for a policy version below 3.5 (some JUCE dependencies do)
 if(NOT DEFINED CMAKE_POLICY_VERSION_MINIMUM)
@@ -65,6 +65,7 @@ target_sources(OtoSamplerPro PRIVATE
     Source/Common.h
     Source/Params.h
     Source/Settings.h
+    Source/Mod/ModMatrix.h
     Source/OscUnit.h
     Source/OscUnit.cpp
     Source/PluginProcessor.h
@@ -96,6 +97,8 @@ target_sources(OtoSamplerPro PRIVATE
     Source/UI/FxPage.h
     Source/UI/WsEditor.h
     Source/UI/VirtualKeyboard.h
+    Source/UI/ModHost.h
+    Source/UI/ModPanel.h
 )
 
 target_include_directories(OtoSamplerPro PRIVATE Source)
