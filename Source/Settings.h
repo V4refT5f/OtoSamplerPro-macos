@@ -11,7 +11,7 @@ struct UiSettings
     bool  dark = false;
     float hue = -1.f;          // -1 = default accent, otherwise 0..1
     bool  animations = true;
-    int   width = 1260, height = 624;   // editor size
+    int   width = 1260, height = 809;   // editor size (the height follows from the fixed aspect ratio)
     bool  keyboard = false;             // height was saved with the keyboard shown (written by older versions only)
     bool  keyboardKnown = false;        // true when the settings file has the keyboard entry
 };
@@ -36,8 +36,8 @@ inline UiSettings loadUiSettings()
     if (pf.containsKey ("dark"))       s.dark = pf.getBoolValue ("dark", s.dark);
     if (pf.containsKey ("accentHue"))  s.hue = (float) pf.getDoubleValue ("accentHue", -1.0);
     if (pf.containsKey ("animations")) s.animations = pf.getBoolValue ("animations", true);
-    s.width  = juce::jlimit (720, 3840, pf.getIntValue ("width", s.width));
-    s.height = juce::jlimit (360, 2160, pf.getIntValue ("height", s.height));
+    s.width  = juce::jlimit (720, 3840, pf.getIntValue ("editorWidthV2", s.width));
+    s.height = juce::jlimit (360, 4320, pf.getIntValue ("editorHeightV2", s.height));
     s.keyboardKnown = pf.containsKey ("keyboard");
     if (s.keyboardKnown) s.keyboard = pf.getBoolValue ("keyboard", false);
     return s;
@@ -49,8 +49,8 @@ inline void saveUiSettings (const UiSettings& s)
     pf.setValue ("dark", s.dark);
     pf.setValue ("accentHue", (double) s.hue);
     pf.setValue ("animations", s.animations);
-    pf.setValue ("width", s.width);
-    pf.setValue ("height", s.height);
+    pf.setValue ("editorWidthV2", s.width);
+    pf.setValue ("editorHeightV2", s.height);
     pf.setValue ("keyboard", s.keyboard);
     pf.saveIfNeeded();
 }

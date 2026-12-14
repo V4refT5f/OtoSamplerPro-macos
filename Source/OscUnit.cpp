@@ -34,10 +34,10 @@ OscUnit::AutoSetup makeAutoSetup (const SampleSource&)
 }
 
 
-OscUnit::OscUnit (juce::AudioProcessorValueTreeState& s, int index, juce::ThreadPool& tp)
+OscUnit::OscUnit (juce::AudioProcessorValueTreeState& s, const ModMatrix& mods, int index, juce::ThreadPool& tp)
     : apvts (s), idx (index), pool (tp)
 {
-    auto get = [this] (const char* id) { return apvts.getRawParameterValue (oscParamId (id, idx)); };
+    auto get = [this, &mods] (const char* id) { return mods.param (oscParamId (id, idx)); };
     pOscOn = get (ids::oscOn); pVolume = get (ids::volume); pPitch = get (ids::pitch); pFine = get (ids::fine); pRoot = get (ids::root);
     pNormalize = get (ids::normalize); pStart = get (ids::start); pVelocity = get (ids::velocity);
     pLoopOn = get (ids::loopOn); pLoopStart = get (ids::loopStart); pLoopEnd = get (ids::loopEnd); pLoopXfade = get (ids::loopXfade);

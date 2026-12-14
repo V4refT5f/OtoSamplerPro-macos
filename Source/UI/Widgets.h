@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
-#include "Theme.h"
+#include "ModHost.h"
 
 namespace oto::ui
 {
 // ------------------------- Knob -------------------------
-class Knob : public AnimatedBase
+class Knob : public AnimatedBase,
+             public juce::DragAndDropTarget
 {
 public:
     static constexpr int kWidth = 80, kHeight = 106;
@@ -17,6 +18,26 @@ public:
         attachment.sendInitialUpdate();
         normDisp = normTarget;
         setSize (kWidth, kHeight);
+    }
+
+    // ---- modulation: drop an LFO / ENV / Macro on the knob ----
+    void refreshMod() { wake(); repaint(); }
+    void parentHierarchyChanged() override { wake(); }
+
+    bool isInterestedInDragSource (const SourceDetails& d) override
+    {
+        auto* h = host();
+        return h != nullptr && isEnabled() && d.description.toString().startsWith (kDragPrefix) && h->mods().canModulate (param.paramID);
+    }
+    void itemDragEnter (const SourceDetails&) override { dropHover = true; repaint(); }
+    void itemDragExit (const SourceDetails&) override { dropHover = false; repaint(); }
+    void itemDropped (const SourceDetails& d) override
+    {
+        dropHover = false;
+        if (auto* h = host())
+            if (h->mods().connect (d.description.toString().substring (4).getIntValue(), param.paramID))
+                h->modsChanged();
+        refreshMod();
     }
 
     void paint (juce::Graphics& g) override
@@ -57,12 +78,13 @@ public:
         g.setColour (P.onSurface.interpolatedWith (P.onPrimaryContainer, hoverMix));
         g.strokePath (ind, juce::PathStrokeType (3.f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         g.restoreState();
+        paintModulation (g, c, R);
 
         if (box == nullptr)
         {
             g.setColour (P.onSurface);
             g.setFont (font (12.5f, true));
-            g.drawText (param.getCurrentValueAsText(), juce::Rectangle<int> (0, 75, getWidth(), 16), juce::Justification::centred);
+            g.drawText (depthSource >= 0 ? depthText() : param.getCurrentValueAsText(), juce::Rectangle<int> (0, 75, getWidth(), 16), juce::Justification::centred);
         }
         g.setColour (P.onSurfaceVariant);
         g.setFont (font (11.5f));
@@ -86,6 +108,18 @@ public:
 
     void mouseDown (const juce::MouseEvent& e) override
     {
+        const int badge = badgeAt (e.position);
+        if (badge >= 0)
+        {
+            oto::ModConnection con[4];
+            const int n = host()->mods().connectionsFor (param.paramID, con, 4);
+            if (badge >= n) return;
+            if (e.mods.isPopupMenu()) { host()->showModMenu (con[badge].source, param.paramID, *this, e.getPosition()); return; }
+            depthSource = con[badge].source;
+            depthStart = con[badge].depth;
+            repaint();
+            return;
+        }
         if (e.mods.isPopupMenu())                            // right click = type a value
         {
             openTextBox();
@@ -103,6 +137,13 @@ public:
     }
     void mouseDrag (const juce::MouseEvent& e) override
     {
+        if (depthSource >= 0)
+        {
+            const float d = (float) (e.getDistanceFromDragStartX() - e.getDistanceFromDragStartY()) / (e.mods.isShiftDown() ? 600.f : 160.f);
+            host()->mods().setDepth (depthSource, param.paramID, depthStart + d);
+            repaint();
+            return;
+        }
         if (! pressed) return;
         const bool stepped = shiftStep > 0.f && e.mods.isShiftDown();
         const float d = (float) (e.getDistanceFromDragStartX() - e.getDistanceFromDragStartY())
@@ -112,6 +153,7 @@ public:
     }
     void mouseUp (const juce::MouseEvent& e) override
     {
+        if (depthSource >= 0) { depthSource = -1; repaint(); return; }
         if (! pressed) return;
         pressed = false;
         attachment.endGesture();
@@ -121,6 +163,18 @@ public:
     void mouseDoubleClick (const juce::MouseEvent& e) override   // double click = reset to the default value
     {
         if (e.mods.isPopupMenu()) return;
+        const int badge = badgeAt (e.position);
+        if (badge >= 0)                                      // double click on a badge = remove the modulation
+        {
+            oto::ModConnection con[4];
+            if (badge < host()->mods().connectionsFor (param.paramID, con, 4))
+            {
+                host()->mods().disconnect (con[badge].source, param.paramID);
+                depthSource = -1;
+                host()->modsChanged();
+            }
+            return;
+        }
         const float def = param.convertFrom0to1 (param.getDefaultValue());
         if (pressed) { attachment.setValueAsPartOfGesture (def); dragStart = normTarget; }
         else         attachment.setValueAsCompleteGesture (def);
@@ -148,6 +202,74 @@ public:
     }
 
 private:
+    ModHost* host() const { return findParentComponentOfClass<ModHost>(); }
+
+    juce::Rectangle<float> badgeRect (int i) const { return { (float) getWidth() - 15.f, 1.f + 16.f * (float) i, 15.f, 15.f }; }
+    int badgeAt (juce::Point<float> p) const
+    {
+        auto* h = host();
+        if (h == nullptr) return -1;
+        oto::ModConnection con[4];
+        const int n = h->mods().connectionsFor (param.paramID, con, 4);
+        for (int i = 0; i < n; ++i) if (badgeRect (i).contains (p)) return i;
+        return -1;
+    }
+    juce::String depthText() const
+    {
+        oto::ModConnection con[4];
+        const int n = host() != nullptr ? host()->mods().connectionsFor (param.paramID, con, 4) : 0;
+        for (int i = 0; i < n; ++i)
+            if (con[i].source == depthSource)
+                return oto::mod::sourceName (depthSource) + (con[i].depth >= 0.f ? " +" : " ") + juce::String (juce::roundToInt (con[i].depth * 100.f)) + " %";
+        return {};
+    }
+
+    // range arcs, live value dot and the source badges
+    void paintModulation (juce::Graphics& g, juce::Point<float> c, float R)
+    {
+        auto* h = host();
+        if (h == nullptr) return;
+        constexpr float a0 = -2.35619449f, span = 4.71238898f;
+        if (dropHover)
+        {
+            g.setColour (pal().primary);
+            g.drawEllipse (c.x - R - 5.f, c.y - R - 5.f, (R + 5.f) * 2.f, (R + 5.f) * 2.f, 2.f);
+        }
+        oto::ModConnection con[4];
+        const int n = h->mods().connectionsFor (param.paramID, con, 4);
+        for (int i = 0; i < n; ++i)
+        {
+            const float d = con[i].depth;
+            float from = normDisp, to = normDisp + d;
+            if (con[i].bipolar) { from = normDisp - d * 0.5f; to = normDisp + d * 0.5f; }
+            const float lo = juce::jlimit (0.f, 1.f, juce::jmin (from, to)), hi = juce::jlimit (0.f, 1.f, juce::jmax (from, to));
+            const auto col = sourceColour (con[i].source);
+            if (hi - lo > 0.003f)
+            {
+                juce::Path arc;
+                arc.addCentredArc (c.x, c.y, R + 4.5f, R + 4.5f, 0.f, a0 + span * lo, a0 + span * hi, true);
+                g.setColour (col);
+                g.strokePath (arc, juce::PathStrokeType (2.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            }
+            const auto r = badgeRect (i);
+            g.setColour (col);
+            g.fillEllipse (r);
+            g.setColour (pal().bg);
+            g.setFont (font (8.5f, true));
+            g.drawText (oto::mod::sourceName (con[i].source), r.expanded (2.f, 0.f), juce::Justification::centred, false);
+        }
+        if (n > 0)
+        {
+            const auto* mp = h->mods().param (param.paramID);
+            if (mp->modulated.load())
+            {
+                const float a = a0 + span * param.convertTo0to1 (mp->load());
+                g.setColour (pal().onSurface);
+                g.fillEllipse (c.x + std::sin (a) * R - 3.f, c.y - std::cos (a) * R - 3.f, 6.f, 6.f);
+            }
+        }
+    }
+
     void setNorm (float n, bool partOfGesture)
     {
         n = juce::jlimit (0.f, 1.f, n);
@@ -183,7 +305,10 @@ private:
         const bool busy = ! scale.settled (target) || std::abs (hoverMix - (hover ? 1.f : 0.f)) > 0.004f
                           || std::abs (normDisp - normTarget) > 0.0006f;
         if (! busy) { scale.snap (target); hoverMix = hover ? 1.f : 0.f; normDisp = normTarget; }
-        return busy;
+        oto::ModConnection con[1];
+        auto* h = host();
+        const bool live = h != nullptr && h->mods().connectionsFor (param.paramID, con, 1) > 0;   // keeps the live dot moving
+        return busy || live;
     }
 
     void openTextBox()
@@ -233,7 +358,9 @@ private:
     juce::String label;
     bool bipolar;
     float normTarget = 0.f, normDisp = 0.f, dragStart = 0.f, hoverMix = 0.f, wheelAcc = 0.f;
-    bool hover = false, pressed = false;
+    bool hover = false, pressed = false, dropHover = false;
+    int depthSource = -1;
+    float depthStart = 0.f;
     Spring scale { 1.f, 0.f };
     std::unique_ptr<juce::TextEditor> box;
     juce::ParameterAttachment attachment;
@@ -244,13 +371,21 @@ class ToggleSwitch : public AnimatedBase
 {
 public:
     ToggleSwitch (juce::RangedAudioParameter& p, juce::String text = {})
-        : param (p), label (std::move (text)),
-          attachment (p, [this] (float v) { on = v > 0.5f; wake(); }, nullptr)
+        : label (std::move (text))
     {
-        attachment.sendInitialUpdate();
+        attachment.emplace (p, [this] (float v) { on = v > 0.5f; wake(); }, nullptr);
+        attachment->sendInitialUpdate();
         thumb.snap (on ? 1.f : 0.f);
         setMouseCursor (juce::MouseCursor::PointingHandCursor);
     }
+
+    // the same switch for a state that is not a parameter
+    ToggleSwitch (bool initial, std::function<void (bool)> changed) : on (initial), onToggle (std::move (changed))
+    {
+        thumb.snap (on ? 1.f : 0.f);
+        setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    }
+    void setState (bool b) { if (b != on) { on = b; wake(); } }
 
     int getIdealWidth() const { return 44 + (label.isEmpty() ? 0 : 10 + (int) std::ceil (juce::GlyphArrangement::getStringWidth (font (13.f), label))); }
 
@@ -295,8 +430,10 @@ public:
     {
         const bool inside = getLocalBounds().contains (e.getPosition());
         pressed = false;
-        if (inside) attachment.setValueAsCompleteGesture (on ? 0.f : 1.f);
         wake();
+        if (! inside) return;
+        if (attachment) attachment->setValueAsCompleteGesture (on ? 0.f : 1.f);
+        else { on = ! on; if (onToggle) onToggle (on); }
     }
 
 private:
@@ -307,12 +444,74 @@ private:
         grow.step (tg, 300.f, 16.f, dt);
         return ! thumb.settled (tt) || ! grow.settled (tg);
     }
-    juce::RangedAudioParameter& param;
     juce::String label;
     bool on = false, hover = false, pressed = false;
     Spring thumb, grow { 1.f, 0.f };
-    juce::ParameterAttachment attachment;
+    std::function<void (bool)> onToggle;
+    std::optional<juce::ParameterAttachment> attachment;
 };
+
+// ------------------------- parts of the insert lists (effects, modulators) -------------------------
+inline void drawGripDots (juce::Graphics& g, float x, float cy, juce::Colour colour)
+{
+    g.setColour (colour);
+    for (int i = 0; i < 2; ++i)
+        for (int k = 0; k < 3; ++k)
+            g.fillEllipse (x + (float) i * 5.f - 1.5f, cy + ((float) k - 1.f) * 5.5f - 1.5f, 3.f, 3.f);
+}
+
+inline void drawRemoveCross (juce::Graphics& g, juce::Point<float> c, juce::Colour colour, float hover, float alpha)
+{
+    if (hover > 0.f)
+    {
+        g.setColour (colour.withAlpha (0.16f * alpha));
+        g.fillEllipse (c.x - 10.f, c.y - 10.f, 20.f, 20.f);
+    }
+    g.setColour (colour.withMultipliedAlpha (alpha * (0.6f + 0.4f * hover)));
+    juce::Path x;
+    x.startNewSubPath (c.x - 3.6f, c.y - 3.6f); x.lineTo (c.x + 3.6f, c.y + 3.6f);
+    x.startNewSubPath (c.x - 3.6f, c.y + 3.6f); x.lineTo (c.x + 3.6f, c.y - 3.6f);
+    g.strokePath (x, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+}
+
+// dashed Add bar; hm: hover 0 .. 1, rot: angle of the plus, press: scale while pressed
+inline void drawAddBar (juce::Graphics& g, juce::Rectangle<float> r, float hm, float rot, float press, float vis)
+{
+    const auto& P = pal();
+    g.saveState();
+    g.addTransform (juce::AffineTransform::scale (press, press, r.getCentreX(), r.getCentreY()));
+    const float rad = r.getHeight() * 0.5f;
+    g.setColour (P.container.interpolatedWith (P.primaryContainer, hm).withMultipliedAlpha (vis));
+    g.fillRoundedRectangle (r, rad);
+    g.setColour (P.outline.withMultipliedAlpha (vis * (1.f - hm)));
+    {
+        juce::Path outline;
+        outline.addRoundedRectangle (r.reduced (0.5f), rad - 0.5f);
+        const float dashes[] = { 5.f, 4.f };
+        juce::Path dashed;
+        juce::PathStrokeType (1.2f).createDashedStroke (dashed, outline, dashes, 2);
+        g.fillPath (dashed);
+    }
+    const auto font13 = font (13.f, true);
+    const juce::String label = "Add";
+    const float textW = juce::GlyphArrangement::getStringWidth (font13, label);
+    const float iconW = 14.f, gap = 8.f;
+    const float x0 = r.getCentreX() - (iconW + gap + textW) * 0.5f;
+    const auto ic = juce::Point<float> (x0 + iconW * 0.5f, r.getCentreY());
+    g.setColour (P.onSurfaceVariant.interpolatedWith (P.onPrimaryContainer, hm).withMultipliedAlpha (vis));
+    for (int k = 0; k < 2; ++k)
+    {
+        const float a = rot + (float) k * juce::MathConstants<float>::halfPi;
+        const float dx = std::cos (a) * 6.f, dy = std::sin (a) * 6.f;
+        juce::Path arm;
+        arm.startNewSubPath (ic.x - dx, ic.y - dy);
+        arm.lineTo (ic.x + dx, ic.y + dy);
+        g.strokePath (arm, juce::PathStrokeType (2.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
+    g.setFont (font13);
+    g.drawText (label, juce::Rectangle<float> (x0 + iconW + gap, r.getY(), textW + 4.f, r.getHeight()), juce::Justification::centredLeft);
+    g.restoreState();
+}
 
 // ------------------------- Segmented selector / page switch -------------------------
 // Shared by every segmented control (Main / FX, Tube / Fuzz / Wave Shaper, Phaser stages, Sampler / Slicer).

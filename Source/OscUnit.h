@@ -7,6 +7,7 @@
 #include "Dsp/Additive.h"
 #include "Dsp/Voice.h"
 #include "Dsp/Slicer.h"
+#include "Mod/ModMatrix.h"
 
 namespace oto
 {
@@ -31,7 +32,7 @@ public:
         // empty on purpose: Root Key is only set by the Auto Root button, never on load
     };
 
-    OscUnit (juce::AudioProcessorValueTreeState& state, int oscIndex, juce::ThreadPool& threadPool);
+    OscUnit (juce::AudioProcessorValueTreeState& state, const ModMatrix& mods, int oscIndex, juce::ThreadPool& threadPool);
     ~OscUnit() override;
 
     int index() const noexcept { return idx; }
@@ -118,7 +119,7 @@ private:
     std::atomic<int> previewSlice { 0 };
     unsigned seenPreviewOn = 0, seenPreviewOff = 0;
 
-    std::atomic<float> *pOscOn, *pVolume, *pPitch, *pFine, *pRoot, *pNormalize, *pStart, *pVelocity,
+    const ModParam *pOscOn, *pVolume, *pPitch, *pFine, *pRoot, *pNormalize, *pStart, *pVelocity,
         *pLoopOn, *pLoopStart, *pLoopEnd, *pLoopXfade, *pFormant, *pFormantShift, *pSpeed, *pFlatten, *pDenoise,
         *pAttack, *pDecay, *pSustain, *pRelease, *pVibRate, *pVibDepth, *pVibDelay,
         *pGlide, *pMono, *pBend, *pPreOn, *pPreHp, *pPreLp, *pType, *pSliceSens, *pUniVoices, *pUniDetune;
