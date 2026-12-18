@@ -14,6 +14,7 @@ struct UiSettings
     int   width = 1260, height = 809;   // editor size (the height follows from the fixed aspect ratio)
     bool  keyboard = false;             // height was saved with the keyboard shown (written by older versions only)
     bool  keyboardKnown = false;        // true when the settings file has the keyboard entry
+    bool  spectrogram = false;          // the sample view shows the Spectrogram instead of the Waveform
 };
 
 inline juce::PropertiesFile::Options uiSettingsOptions()
@@ -40,7 +41,16 @@ inline UiSettings loadUiSettings()
     s.height = juce::jlimit (360, 4320, pf.getIntValue ("editorHeightV2", s.height));
     s.keyboardKnown = pf.containsKey ("keyboard");
     if (s.keyboardKnown) s.keyboard = pf.getBoolValue ("keyboard", false);
+    s.spectrogram = pf.getBoolValue ("spectrogram", false);
     return s;
+}
+
+// Only the sample view (Waveform / Spectrogram): written at once when the switch is used
+inline void saveSpectrogramSetting (bool on)
+{
+    juce::PropertiesFile pf (uiSettingsOptions());
+    pf.setValue ("spectrogram", on);
+    pf.saveIfNeeded();
 }
 
 inline void saveUiSettings (const UiSettings& s)
@@ -52,6 +62,7 @@ inline void saveUiSettings (const UiSettings& s)
     pf.setValue ("editorWidthV2", s.width);
     pf.setValue ("editorHeightV2", s.height);
     pf.setValue ("keyboard", s.keyboard);
+    pf.setValue ("spectrogram", s.spectrogram);
     pf.saveIfNeeded();
 }
 }

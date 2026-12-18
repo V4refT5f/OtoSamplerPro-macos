@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "PluginEditor.h"
+#include "Media/VideoAudio.h"
 
 using namespace oto;
 using namespace oto::ui;
 
 OtoEditor::OtoEditor (OtoProcessor& p)
-    : AudioProcessorEditor (&p), proc (p), keyboard (p.keyboardState), fxPage (p), modPanel (p), curveOverlay (p.mods)
+    : AudioProcessorEditor (&p), proc (p), keyboard (p.keyboardState), fxPage (p), modPanel (p), curveOverlay (p.mods), editPage (p)
 {
     {
         const auto ui = oto::loadUiSettings();
         oto::ui::isDark() = ui.dark;
         oto::ui::accentHue() = ui.hue;
         oto::ui::animationsEnabled() = ui.animations;
+        oto::ui::spectrogramView() = ui.spectrogram;
         // The editor always starts in the same form: keyboard shown, modulator panel on the right.
         // Only the width is remembered, the height follows from the fixed aspect ratio.
         startW = juce::jlimit (kMinW, kMaxW, ui.width);
@@ -26,6 +28,7 @@ OtoEditor::OtoEditor (OtoProcessor& p)
     {
         pages[(size_t) i] = std::make_unique<OscPage> (proc, i);
         canvas.addChildComponent (*pages[(size_t) i]);
+        pages[(size_t) i]->onEdit = [this, i] { openEdit (i); };
         pages[(size_t) i]->onWaveContext = [this, i] (juce::Point<int> p, float norm, int hit, bool canAdd, bool canDelete)
         {
             showPlayheadMenu (i, canvas.getLocalPoint (pages[(size_t) i].get(), p), norm, hit, canAdd, canDelete);
@@ -35,6 +38,8 @@ OtoEditor::OtoEditor (OtoProcessor& p)
     fxPage.onWsContext = [this] (juce::Point<int> p) { showWsMenu (canvas.getLocalPoint (&fxPage, p)); };
     fxPage.onWsEdit = [this] (int slot) { openWsEditor (slot); };
     wsOverlay.onContext = [this] (juce::Point<int> p) { showWsMenu (canvas.getLocalPoint (&wsOverlay, p)); };
+    editPage.onClosed = [this] { onEditClosed(); };
+    editPage.onCurveMenu = [this] (juce::Component& from, juce::Point<int> pos, bool pitch, bool selection) { showEditMenu (from, pos, pitch, selection); };
     wsOverlay.onClosed = [this] { grabKeyboardFocus(); };
     curveOverlay.onClosed = [this] { grabKeyboardFocus(); };
     fxPage.onAddMenu = [this] (juce::Point<int> p) { showFxAddMenu (canvas.getLocalPoint (&fxPage, p)); };
@@ -44,6 +49,7 @@ OtoEditor::OtoEditor (OtoProcessor& p)
              &bar, &openBtn, &optionsBtn, &themeBtn, &kbBtn, &keyboard, &modeSwitch })
         canvas.addAndMakeVisible (c);
     canvas.addAndMakeVisible (modPanel);
+    canvas.addChildComponent (editPage);      // above the pages, the modulator panel and the keyboard; below the other overlays and the menus
     canvas.addChildComponent (curveOverlay);
     canvas.addChildComponent (wsOverlay);     // above the pages, below the options panel and the menus
     canvas.addChildComponent (panel);
@@ -63,6 +69,12 @@ OtoEditor::OtoEditor (OtoProcessor& p)
     menu.onPick = [this] (int id)
     {
         enum { kCopy = 1, kPaste, kDuplicate, kDelete, kToggle, kAddPh = 10, kDelPh, kAutoPh, kResetPh, kWsBase = 20, kFxAddBase = 40, kFxLeft = 60, kFxRight, kFxRemove, kFxCopy, kFxPaste, kFxDuplicate };
+        if (id >= 200 && id < 210)      // curve menu of the sample editor: Flatten / Smooth / Snap / Reset
+        {
+            editPage.runCurveOp (id - 200);
+            grabKeyboardFocus();
+            return;
+        }
         if (id >= 100)
         {
             auto& m = proc.mods;
@@ -140,7 +152,7 @@ OtoEditor::~OtoEditor()
 
 void OtoEditor::saveUi()
 {
-    oto::saveUiSettings ({ oto::ui::isDark(), oto::ui::accentHue(), oto::ui::animationsEnabled(), getWidth(), getHeight(), kbVisible, true });
+    oto::saveUiSettings ({ oto::ui::isDark(), oto::ui::accentHue(), oto::ui::animationsEnabled(), getWidth(), getHeight(), kbVisible, true, oto::ui::spectrogramView() });
 }
 
 void OtoEditor::togglePanel()
@@ -251,6 +263,23 @@ void OtoEditor::showModMenu (int source, const juce::String& paramId, juce::Comp
                  M::entry (122, "Remove", "", true) });
 }
 
+void OtoEditor::showEditMenu (juce::Component& from, juce::Point<int> pos, bool pitch, bool selection)
+{
+    menuShownMs = juce::Time::getMillisecondCounter();
+    using M = oto::ui::OscMenu;
+    std::vector<M::Item> list;
+    list.push_back (M::heading (selection ? "Selected part" : "Whole curve"));
+    list.push_back (M::entry (200, "Flatten", "", true));
+    list.push_back (M::entry (201, "Smooth", "", true));
+    if (pitch) list.push_back (M::entry (202, "Snap", "", true));
+    list.push_back (M::entry (203, "Reset", "", true));
+    list.push_back (M::divider());
+    list.push_back (M::heading ("Sample"));
+    list.push_back (M::entry (204, "Range View", "", true));
+    list.push_back (M::entry (205, "Reset Time", "", true));
+    menu.show (canvas.getLocalBounds(), canvas.getLocalPoint (&from, pos), std::move (list));
+}
+
 void OtoEditor::showModuleAddMenu (juce::Component& from, juce::Point<int> pos)
 {
     menuShownMs = juce::Time::getMillisecondCounter();
@@ -333,9 +362,29 @@ void OtoEditor::stepFade()
     pages[(size_t) selected]->setAlpha (e);
 }
 
+void OtoEditor::openEdit (int osc)
+{
+    if (fxMode) return;
+    menu.hide();
+    panel.setVisible (false);
+    bar.setVisible (false);              // the tabs belong to the page that is covered
+    selectModule (kNoPanel);
+    editPage.open (osc);
+    canvas.repaint();
+    grabKeyboardFocus();
+}
+
+void OtoEditor::onEditClosed()
+{
+    bar.setVisible (! fxMode);
+    canvas.repaint();
+    grabKeyboardFocus();
+}
+
 void OtoEditor::setMode (bool fx)
 {
     if (fx == fxMode) return;
+    if (editPage.isOpen()) editPage.close();
     fxMode = fx;
     menu.hide();
     bar.setVisible (! fx);
@@ -502,7 +551,7 @@ void OtoEditor::deleteCurrent()
 // Ctrl+C copy, Ctrl+V paste, Ctrl+D duplicate, Delete key deletes (the OSC that is shown)
 void OtoEditor::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
-    if (wsOverlay.isVisible() || curveOverlay.isVisible()) return;      // a big editor is open: the page behind does not scroll
+    if (wsOverlay.isVisible() || curveOverlay.isVisible() || editPage.isOpen()) return;      // a big editor is open: the page behind does not scroll
     if (e.originalComponent == &modPanel || modPanel.isParentOf (e.originalComponent)) return;   // the panel scrolls itself
     if (fxMode)
     {
@@ -525,6 +574,23 @@ bool OtoEditor::keyPressed (const juce::KeyPress& k)
     if (curveOverlay.isVisible())   // the big LFO editor is open: Esc closes it, nothing else reacts
     {
         if (k == juce::KeyPress::escapeKey) { curveOverlay.close(); return true; }
+        return false;
+    }
+    if (editPage.isOpen())          // the sample editor is open: Esc closes it, Space plays / stops, the OSC shortcuts do nothing
+    {
+        if (k == juce::KeyPress::escapeKey) { editPage.close(); return true; }
+        if (k == juce::KeyPress::spaceKey)  { editPage.togglePlay(); return true; }
+
+        const auto em = k.getModifiers();
+        const int ec = k.getKeyCode();
+        const int et = (int) k.getTextCharacter();
+        const bool isZ = ec == 'Z' || ec == 'z' || et == 26;
+        const bool isY = ec == 'Y' || ec == 'y' || et == 25;
+        if (em.isCommandDown() && ! em.isAltDown())
+        {
+            if (isZ && ! em.isShiftDown()) { keyHandledAt = juce::Time::getMillisecondCounter(); editPage.undo(); return true; }
+            if (isY || (isZ && em.isShiftDown())) { keyHandledAt = juce::Time::getMillisecondCounter(); editPage.redo(); return true; }
+        }
         return false;
     }
     const auto mods = k.getModifiers();
@@ -564,12 +630,39 @@ void OtoEditor::pollShortcuts()
     const auto now = juce::Time::getMillisecondCounter();
     auto* peer = getPeer();
     const bool active = peer != nullptr && peer->isFocused() && isMouseOver (true)
-                        && ! menu.isVisible() && ! wsOverlay.isVisible() && ! curveOverlay.isVisible() && juce::Component::getCurrentlyModalComponent() == nullptr
+                        && ! menu.isVisible() && ! wsOverlay.isVisible() && ! curveOverlay.isVisible() && ! editPage.isOpen() && juce::Component::getCurrentlyModalComponent() == nullptr
                         && dynamic_cast<juce::TextEditor*> (juce::Component::getCurrentlyFocusedComponent()) == nullptr;
     const auto mods = juce::ModifierKeys::getCurrentModifiersRealtime();
 
     if (heldIdx >= 0 && ! juce::KeyPress::isKeyCurrentlyDown (watch[(size_t) heldIdx].key))
         heldIdx = -1;                    // the key was released: the next press counts again
+
+    if (editPage.isOpen())        // undo / redo in the sample editor, also when the host keeps the key events
+    {
+        const bool eActive = peer != nullptr && peer->isFocused() && isMouseOver (true) && juce::Component::getCurrentlyModalComponent() == nullptr
+                             && dynamic_cast<juce::TextEditor*> (juce::Component::getCurrentlyFocusedComponent()) == nullptr;
+        const bool cmd = mods.isCommandDown() && ! mods.isAltDown();
+        const bool zNow = eActive && cmd && juce::KeyPress::isKeyCurrentlyDown ('Z');
+        const bool yNow = eActive && cmd && juce::KeyPress::isKeyCurrentlyDown ('Y');
+        const bool redoByShift = zNow && mods.isShiftDown();
+        if (zNow && ! undoDown) { undoPend = true; undoEdge = now; }
+        if (yNow && ! redoDown) { redoPend = true; redoEdge = now; }
+        undoDown = zNow;
+        redoDown = yNow;
+        if (undoPend && now - undoEdge >= 60)
+        {
+            undoPend = false;
+            if (! (keyHandledAt != 0 && (int) (keyHandledAt - undoEdge) >= -40))
+            {
+                if (redoByShift) editPage.redo(); else editPage.undo();
+            }
+        }
+        if (redoPend && now - redoEdge >= 60)
+        {
+            redoPend = false;
+            if (! (keyHandledAt != 0 && (int) (keyHandledAt - redoEdge) >= -40)) editPage.redo();
+        }
+    }
 
     for (size_t i = 0; i < watch.size(); ++i)
     {
@@ -757,6 +850,7 @@ void OtoEditor::timerCallback()
     }
     if (fxMode) fxPage.tick();
     else        pages[(size_t) selected]->tick();
+    if (editPage.isOpen()) editPage.tick();
     if (wsOverlay.isOpen())
     {
         wsOverlay.tick();
@@ -804,17 +898,18 @@ void OtoEditor::toggleTheme()
 
 bool OtoEditor::isInterestedInFileDrag (const juce::StringArray& files)
 {
-    if (fxMode) return false;
+    if (fxMode && ! editPage.isOpen()) return false;
     for (auto& f : files)
-        if (juce::File (f).hasFileExtension ("wav;aif;aiff;flac;mp3;ogg")) return true;
+        if (isSampleFile (juce::File (f))) return true;
     return false;
 }
 
-// a dropped file goes into the OSC that is shown
+// a dropped file goes into the OSC that is shown; with the sample editor open it is the OSC the editor works on, and the
+// editor then switches to the new sample (the running edit is dropped, see EditPage::tick)
 void OtoEditor::filesDropped (const juce::StringArray& files, int, int)
 {
     for (auto& f : files)
-        if (juce::File (f).hasFileExtension ("wav;aif;aiff;flac;mp3;ogg")) { pages[(size_t) selected]->loadFile (juce::File (f)); break; }
+        if (isSampleFile (juce::File (f))) { pages[(size_t) selected]->loadFile (juce::File (f)); break; }
 }
 
 void OtoEditor::resized()
@@ -856,6 +951,7 @@ void OtoEditor::layoutCanvas (int fullW, int H)
     wsOverlay.setBounds (0, 0, fullW, H);
     curveOverlay.setBounds (0, 0, fullW, H);
     fxPage.layoutContent (W, extra);
+    editPage.setBounds (0, 64, fullW, juce::jmax (100, H - 64));      // everything below the header
 
     const int rowB = 408 + kBarH + extra, rowH = 152;
     keyboard.setBounds (M, rowB + rowH + kKbGap, W - 2 * M, kKbH);

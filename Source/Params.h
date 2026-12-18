@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "Common.h"
+#include <string>
 #include "Dsp/Fx.h"
 #include "Mod/ModMatrix.h"
 
@@ -68,6 +69,10 @@ inline constexpr const char* uniVoices = "uniVoices";
 inline constexpr const char* uniDetune = "uniDetune";
 
 inline constexpr const char* oscCount = "oscCount";   // global: how many OSCs are in use (1..kMaxOsc)
+
+// ---- sample editor (the Edit screen): the Start / End of the edited sample ----
+inline constexpr const char* editStart = "editStart";   // 0..1 of the edited sample (shown in seconds)
+inline constexpr const char* editEnd = "editEnd";       // 0..1 of the edited sample (shown in seconds)
 
 // ---- global FX (not per OSC) ----
 inline constexpr const char* fxType = "fxType";           // kind of the insert: 0 none, 1 Distortion, 2 Phaser, 3 Vintage Chorus, 4 Reverb, 5 Delay, 6 Transient Shaper, 7 Parametric EQ, 8 Flanger, 9 Ring Modulator, 10 Compressor, 11 Stereo Imager
@@ -418,7 +423,8 @@ inline int parseNoteName (const juce::String& t)
     return juce::jlimit (0, 127, s.getIntValue());
 }
 
-inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
+// editLenSec: length of the edited sample in seconds (written by the editor session); only used to show Start / End in seconds
+inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout (const std::atomic<double>& editLenSec)
 {
     using namespace juce;
     using PID = ParameterID;
@@ -522,7 +528,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
                   [] (const String& t) { return t.getFloatValue(); });
 
         // ---- pre-filter ----
-        addBool (ids::preOn, "Pre-filter", false);
+        addBool (ids::preOn, "Pre-filter", true);      // no switch in the UI any more: the filter is always active (HP 20 Hz / LP 20 kHz = no change)
         auto fmtHz = [] (float v, int) { return v >= 1000.f ? String (v / 1000.f, 2) + " kHz" : String (v, 0) + " Hz"; };
         auto parseHz = [] (const String& t) { auto s = t.trim().toLowerCase(); return s.contains ("k") ? s.getFloatValue() * 1000.f : s.getFloatValue(); };
         addFloat (ids::preHp, "Pre HP Cutoff", { 20.f, 20000.f, 1.f }, 20.f, fmtHz, parseHz, 600.f);
@@ -541,6 +547,20 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     // number of OSCs in use (not automatable, stored with the project)
     layout.add (std::make_unique<AudioParameterInt> (PID { ids::oscCount, 1 }, "OSC Count", 1, kMaxOsc, 1,
                 AudioParameterIntAttributes().withAutomatable (false)));
+
+    // ---- sample editor (Edit screen) ----
+    for (const char* tid : { ids::editStart, ids::editEnd })
+    {
+        const bool isStart = std::string (tid) == ids::editStart;
+        layout.add (std::make_unique<AudioParameterFloat> (PID { tid, 1 }, isStart ? "Edit Start" : "Edit End", NormalisableRange<float> (0.f, 1.f), isStart ? 0.f : 1.f,
+                    AudioParameterFloatAttributes()
+                        .withStringFromValueFunction ([&editLenSec] (float v, int) { return String ((double) v * editLenSec.load(), 2) + " s"; })
+                        .withValueFromStringFunction ([&editLenSec] (const String& t)
+                        {
+                            const double len = editLenSec.load();
+                            return len > 0.0 ? (float) juce::jlimit (0.0, 1.0, t.getDoubleValue() / len) : 0.f;
+                        })));
+    }
 
     // ---- modulators: LFOs, envelopes, macros ----
     auto modFloat = [&] (const String& id, const String& name, NormalisableRange<float> r, float def, ToText toText, float centre)

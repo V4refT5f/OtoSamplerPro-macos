@@ -3,6 +3,8 @@
 #include "../PluginProcessor.h"
 #include "Widgets.h"
 #include "WaveformView.h"
+#include "../Settings.h"
+#include "../Media/VideoAudio.h"
 #include "Panels.h"
 
 namespace oto::ui
@@ -29,17 +31,17 @@ public:
           kUniVoices (P (ids::uniVoices), "Voice"), kUniDetune (P (ids::uniDetune), "Detune"),
           swNormalize (P (ids::normalize), "Normalize"), swFormant (P (ids::formantHold), "Formant Hold"),
           swSpeed (P (ids::speedHold), "Speed Hold"), swFlatten (P (ids::flatten), "Pitch Flatten"), swLoop (P (ids::loopOn)),
-          swMono (P (ids::mono), "Mono"), swPre (P (ids::preOn)), swOn (P (ids::oscOn), "OSC On"),
-          filterView (P (ids::preOn), P (ids::preHp), P (ids::preLp)),
+          swMono (P (ids::mono), "Mono"), swOn (P (ids::oscOn), "OSC On"),
+          filterView (P (ids::preHp), P (ids::preLp)),
           segType (P (ids::oscType), juce::StringArray { "Sampler", "Slicer" }), kSens (P (ids::sliceSens), "Sens")
     {
         setInterceptsMouseClicks (false, true);
 
         for (juce::Component* c : std::initializer_list<juce::Component*> {
-                 &wave, &autoRootBtn, &segType, &kSens, &btnAutoSlice, &btnAddPlayhead, &btnDelPlayhead,
+                 &wave, &btnEdit, &segView, &autoRootBtn, &segType, &kSens, &btnAutoSlice, &btnAddPlayhead, &btnDelPlayhead,
                  &kRoot, &kPitch, &kFine, &kVolume, &kStart, &kVel, &kA, &kD, &kS, &kR,
                  &kXfade, &kVibRate, &kVibDepth, &kVibDelay, &kGlide, &kBend, &kDenoise, &kFormant, &kHp, &kLp, &kUniVoices, &kUniDetune,
-                 &swNormalize, &swFormant, &swSpeed, &swFlatten, &swLoop, &swMono, &swPre, &swOn, &filterView })
+                 &swNormalize, &swFormant, &swSpeed, &swFlatten, &swLoop, &swMono, &swOn, &filterView })
             addAndMakeVisible (c);
 
         kStart.limitValue = [this] (float v) { return juce::jmin (v, proc.osc (idx).getStartLimit()); };
@@ -48,6 +50,19 @@ public:
         kUniVoices.dragPixels = 160.f;   // 1..8 voices: about 23 pixels per voice
 
         autoRootBtn.onClick = [this] { autoDetectRoot(); };
+        btnEdit.onClick = [this] { if (onEdit) onEdit(); };
+        btnEdit.setVisible (false);
+        // Wave / Spec: switches the sample view between the waveform and the spectrogram (shared by all OSCs)
+        segView.setVisible (false);
+        segView.setIndexImmediate (spectrogramView() ? 1 : 0);
+        segView.onChange = [this] (int i)
+        {
+            spectrogramView() = (i == 1);
+            oto::saveSpectrogramSetting (i == 1);
+            wave.setSpectrogram (i == 1);
+        };
+        wave.setSpectrogram (spectrogramView());
+        wave.reserveRight = 84 + kViewW + 8;
         wave.onClickEmpty = [this] { openFileChooser(); };
         wave.onPreview = [this] (bool on, int slice) { if (on) proc.osc (idx).startPreview (slice); else proc.osc (idx).stopPreview(); };
 
@@ -71,6 +86,9 @@ public:
         applyMode (proc.osc (idx).isSlicer());
     }
 
+    // Edit button at the bottom right of the waveform (with the Wave / Spec switch on its left): the editor opens the full screen sample editor
+    std::function<void()> onEdit;
+
     // Right-click on the waveform in Slicer mode (position in page coordinates, which are canvas coordinates)
     std::function<void (juce::Point<int>, float, int, bool, bool)> onWaveContext;
     bool addPlayheadAt (float norm) { return wave.addAtNorm (norm); }
@@ -85,12 +103,22 @@ public:
         if ((int) sl != lastSlicer) applyMode (sl);
         wave.setSlicer (sl, getRootNote());
 
+        // another OSC page may have changed the view
+        if (wave.isSpectrogram() != spectrogramView())
+        {
+            wave.setSpectrogram (spectrogramView());
+            segView.setIndexImmediate (spectrogramView() ? 1 : 0);
+        }
+
         const int v = proc.osc (idx).getSampleVersion();
         const int sv = proc.osc (idx).getSliceVersion();
         if (v != lastVersion)
         {
             lastVersion = v;
-            wave.setData (proc.osc (idx).getSampleData(), proc.osc (idx).getSampleName());
+            const auto data = proc.osc (idx).getSampleData();
+            wave.setData (data, proc.osc (idx).getSampleName());
+            btnEdit.setVisible (data != nullptr);       // the Edit button and the Wave / Spec switch only exist while a sample is loaded
+            segView.setVisible (data != nullptr);
         }
         if (v != lastSliceSampleVersion || sv != lastSliceVersion)
         {
@@ -128,16 +156,16 @@ public:
 
     void openFileChooser()
     {
-        chooser = std::make_unique<juce::FileChooser> ("Select a sample", juce::File(), "*.wav;*.aif;*.aiff;*.flac;*.mp3;*.ogg");
+        chooser = std::make_unique<juce::FileChooser> ("Select a sample or a video", juce::File(), sampleFileFilter());
         chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                               [this] (const juce::FileChooser& fc)
                               {
                                   const auto f = fc.getResult();
-                                  if (f.existsAsFile()) proc.osc (idx).loadSampleFromFile (f, nullptr, true);
+                                  if (f.existsAsFile()) { proc.editSession.userLoaded = true; proc.osc (idx).loadSampleFromFile (f, nullptr, true); }
                               });
     }
 
-    void loadFile (const juce::File& f) { proc.osc (idx).loadSampleFromFile (f, nullptr, true); }
+    void loadFile (const juce::File& f) { proc.editSession.userLoaded = true; proc.osc (idx).loadSampleFromFile (f, nullptr, true); }
 
     void autoDetectRoot()
     {
@@ -157,6 +185,8 @@ public:
     {
         const int M = 16, G = 8;
         wave.setBounds (M, 64 + kBarH, W - 2 * M, 176 + extra);
+        btnEdit.setBounds (wave.getRight() - 12 - 70, wave.getBottom() - 4 - 30, 70, 30);
+        segView.setBounds (btnEdit.getX() - 8 - kViewW, btnEdit.getY() + 1, kViewW, 28);
 
         // OSC On: the same toggle as the others, at the right end of the OSC bar row (outside the tabs)
         swOn.setBounds (W - M - swOn.getIdealWidth(), 62 + 20 - 14, swOn.getIdealWidth(), 28);
@@ -223,7 +253,6 @@ public:
         segType.setBounds (cSample.getX() + 100, cSample.getY() + 8, 150, 28);
         swLoop.setBounds (cLoop.getRight() - 12 - 44, cLoop.getY() + 8, 44, 28);
         swMono.setBounds (cGlide.getRight() - 12 - swMono.getIdealWidth(), cGlide.getY() + 8, swMono.getIdealWidth(), 28);
-        swPre.setBounds (cPre.getRight() - 12 - 44, cPre.getY() + 8, 44, 28);
 
         kHp.setTopLeftPosition (cPre.getX() + 12, cPre.getY() + 38);
         kLp.setTopLeftPosition (kHp.getRight(), cPre.getY() + 38);
@@ -264,12 +293,15 @@ private:
     const int idx;
 
     WaveformView wave;
+    static constexpr int kViewW = 124;
+    TonalButton btnEdit { "Edit" };
+    SegmentedChoice segView { juce::StringArray { "Wave", "Spec" } };      // Waveform / Spectrogram
     TonalButton autoRootBtn { "Auto Root" }, btnAutoSlice { "Auto" }, btnAddPlayhead { "+ Add" }, btnDelPlayhead { "Reset" };
     Knob kRoot, kPitch, kFine, kVolume, kStart, kVel;
     Knob kA, kD, kS, kR;
     Knob kXfade, kVibRate, kVibDepth, kVibDelay, kGlide, kBend, kHp, kLp, kDenoise, kFormant;
     Knob kUniVoices, kUniDetune;
-    ToggleSwitch swNormalize, swFormant, swSpeed, swFlatten, swLoop, swMono, swPre, swOn;
+    ToggleSwitch swNormalize, swFormant, swSpeed, swFlatten, swLoop, swMono, swOn;
     FilterView filterView;
     Segmented segType;      // Sampler / Slicer
     Knob kSens;             // Slicer: sensitivity of Auto

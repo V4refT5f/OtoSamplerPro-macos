@@ -221,7 +221,7 @@ public:
     {
         if (index.find (id) == index.end()) return false;
         const auto base = id.upToFirstOccurrenceOf ("_", false, false);
-        for (const char* no : { "root", "preHp", "preLp", "sliceSens", "oscCount", "loopStart", "loopEnd", "lfoMode", "envMode" })
+        for (const char* no : { "root", "preHp", "preLp", "sliceSens", "oscCount", "loopStart", "loopEnd", "lfoMode", "envMode", "editStart", "editEnd" })
             if (base == no) return false;
         return true;
     }
@@ -785,7 +785,17 @@ private:
         const juce::SpinLock::ScopedLockType l (lock);
         state = State();
         groups.clear();
-        modules = { mod::moduleCode (mod::env, 0), mod::moduleCode (mod::lfo, 0), mod::moduleCode (mod::macro, 0) };   // initial panel: ENV 1, LFO 1, MACRO 1
+        // initial panel: ENV 1-3 (one card with tabs), LFO 1-3 (one card with tabs), MACRO 1
+        modules = { mod::moduleCode (mod::env, 0), mod::moduleCode (mod::env, 1), mod::moduleCode (mod::env, 2),
+                    mod::moduleCode (mod::lfo, 0), mod::moduleCode (mod::lfo, 1), mod::moduleCode (mod::lfo, 2),
+                    mod::moduleCode (mod::macro, 0) };
+        for (int type : { (int) mod::env, (int) mod::lfo })
+        {
+            Group g;
+            g.members = { mod::moduleCode (type, 0), mod::moduleCode (type, 1), mod::moduleCode (type, 2) };
+            g.active = g.members.front();
+            groups.push_back (g);
+        }
         changed();
     }
 

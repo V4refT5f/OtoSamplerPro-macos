@@ -355,7 +355,7 @@ class ModCard : public juce::Component,
                 public juce::DragAndDropTarget
 {
 public:
-    static constexpr int kHeaderH = 36, kTabH = 46;
+    static constexpr int kHeaderH = 36, kTabH = 40, kGraphH = 84;
     MoveHandle handle;
     const int code;
     void setSelected (bool b) { if (selected != b) { selected = b; repaint(); } }
@@ -449,7 +449,7 @@ public:
     int height() const
     {
         if (type == oto::mod::macro) return top() + 2 * (Knob::kHeight + 22) + 6;
-        return top() + 96 + kModeRowH + Knob::kHeight + 14;      // a row for the mode switch between the graph and the knobs
+        return top() + kGraphH + kModeRowH + Knob::kHeight + 10;      // a row for the mode switch between the graph and the knobs
     }
 
     void resized() override
@@ -470,7 +470,7 @@ public:
             }
             return;
         }
-        const juce::Rectangle<int> graph (10, top(), w - 20, 96);
+        const juce::Rectangle<int> graph (10, top(), w - 20, kGraphH);
         if (curve != nullptr) curve->setBounds (graph);
         if (env != nullptr) env->setBounds (graph);
         // mode switch on its own row, the knobs spread over the full width below it
@@ -574,7 +574,7 @@ public:
     }
 
 private:
-    static constexpr int kModeRowH = 34;
+    static constexpr int kModeRowH = 32;
 
     // modeOn: LFO = Trigger, envelope = Curve
     bool hasCurveEditor() const noexcept { return type == oto::mod::lfo || (type == oto::mod::env && modeOn); }
