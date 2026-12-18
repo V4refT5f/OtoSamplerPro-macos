@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "OscUnit.h"
+#include "Media/VideoAudio.h"
 
 namespace oto
 {
@@ -148,7 +149,7 @@ std::shared_ptr<SampleData> OscUnit::buildSampleData (std::shared_ptr<const Samp
 FilterSettings OscUnit::readFilterSettings() const
 {
     FilterSettings f;
-    f.on = pPreOn->load() > 0.5f;
+    f.on = true;      // always active; with HP at 20 Hz and LP at 20 kHz the sample is not touched
     f.hp = pPreHp->load();
     f.lp = pPreLp->load();
     return f;
@@ -169,7 +170,7 @@ void OscUnit::publish (std::shared_ptr<const SampleData> d, bool newSource)
 void OscUnit::loadSampleFromFile (const juce::File& f, const std::vector<float>* restoreSlices, bool autoOptimize)
 {
     auto mb = std::make_shared<juce::MemoryBlock>();
-    if (! f.loadFileAsData (*mb)) return;
+    if (! loadSampleFileData (f, *mb)) return;      // a video file gives the WAV of its sound
     loadSampleFromMemory (mb, f.getFullPathName(), f.getFileName(), restoreSlices, autoOptimize);
 }
 

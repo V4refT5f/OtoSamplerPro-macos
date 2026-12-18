@@ -380,7 +380,8 @@ public:
     }
 
     // the same switch for a state that is not a parameter
-    ToggleSwitch (bool initial, std::function<void (bool)> changed) : on (initial), onToggle (std::move (changed))
+    ToggleSwitch (bool initial, std::function<void (bool)> changed, juce::String text = {})
+        : label (std::move (text)), on (initial), onToggle (std::move (changed))
     {
         thumb.snap (on ? 1.f : 0.f);
         setMouseCursor (juce::MouseCursor::PointingHandCursor);
@@ -473,6 +474,45 @@ inline void drawRemoveCross (juce::Graphics& g, juce::Point<float> c, juce::Colo
     x.startNewSubPath (c.x - 3.6f, c.y + 3.6f); x.lineTo (c.x + 3.6f, c.y - 3.6f);
     g.strokePath (x, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 }
+
+// The cross that closes the big editors (same look as in the curve editor of the modulators): a round highlight on hover
+class CloseCross : public juce::Component
+{
+public:
+    std::function<void()> onClick;
+
+    CloseCross() { setMouseCursor (juce::MouseCursor::PointingHandCursor); }
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto& P = pal();
+        const auto r = getLocalBounds().toFloat();
+        if (hover)
+        {
+            g.setColour (P.onSurfaceVariant.withAlpha (0.16f));
+            g.fillEllipse (r);
+        }
+        g.setColour (P.onSurfaceVariant);
+        const auto c = r.getCentre();
+        juce::Path x;
+        x.startNewSubPath (c.x - 5.f, c.y - 5.f); x.lineTo (c.x + 5.f, c.y + 5.f);
+        x.startNewSubPath (c.x - 5.f, c.y + 5.f); x.lineTo (c.x + 5.f, c.y - 5.f);
+        g.strokePath (x, juce::PathStrokeType (2.f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
+    void mouseEnter (const juce::MouseEvent&) override { setHover (true); }
+    void mouseExit (const juce::MouseEvent&) override { setHover (false); down = false; }
+    void mouseDown (const juce::MouseEvent&) override { down = true; }
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        const bool fire = down && getLocalBounds().contains (e.getPosition());
+        down = false;
+        if (fire && onClick) onClick();
+    }
+
+private:
+    void setHover (bool h) { if (h != hover) { hover = h; repaint(); } }
+    bool hover = false, down = false;
+};
 
 // dashed Add bar; hm: hover 0 .. 1, rot: angle of the plus, press: scale while pressed
 inline void drawAddBar (juce::Graphics& g, juce::Rectangle<float> r, float hm, float rot, float press, float vis)
@@ -648,12 +688,52 @@ private:
     juce::ParameterAttachment attachment;
 };
 
+// Segmented selector that is not bound to a parameter (plain callback). Same look as Segmented.
+class SegmentedChoice : public SegmentedBase
+{
+public:
+    std::function<void (int)> onChange;
+
+    explicit SegmentedChoice (juce::StringArray names) : SegmentedBase (std::move (names), false, 12.5f) { snapPill(); }
+
+    // without animation and without a callback
+    void setIndexImmediate (int i)
+    {
+        index = juce::jlimit (0, juce::jmax (0, items.size() - 1), i);
+        snapPill();
+        repaint();
+    }
+    void setIndex (int i, bool notify)
+    {
+        i = juce::jlimit (0, juce::jmax (0, items.size() - 1), i);
+        if (i == index) return;
+        index = i;
+        wake();
+        if (notify && onChange) onChange (index);
+    }
+private:
+    void select (int i) override { setIndex (i, true); }
+};
+
 // ------------------------- Buttons -------------------------
 class PillButton : public AnimatedBase
 {
 public:
-    explicit PillButton (juce::String t) : text (std::move (t)) { setMouseCursor (juce::MouseCursor::PointingHandCursor); }
+    explicit PillButton (juce::String t) : text (std::move (t)), shown (text) { setMouseCursor (juce::MouseCursor::PointingHandCursor); }
     std::function<void()> onClick;
+
+    // shows a short message on the button for a moment
+    void flash (const juce::String& message, int ms = 1500)
+    {
+        shown = message; repaint();
+        const int id = ++flashId;
+        juce::Component::SafePointer<PillButton> safe (this);
+        juce::Timer::callAfterDelay (ms, [safe, id]
+        {
+            if (safe == nullptr || safe->flashId != id) return;
+            safe->shown = safe->text; safe->repaint();
+        });
+    }
     void paint (juce::Graphics& g) override
     {
         const auto& P = pal();
@@ -664,7 +744,7 @@ public:
         g.fillRoundedRectangle (b, b.getHeight() * 0.5f);
         g.setColour (P.onPrimary);
         g.setFont (font (13.5f, true));
-        g.drawText (text, b, juce::Justification::centred);
+        g.drawText (shown, b, juce::Justification::centred);
         g.restoreState();
     }
     void mouseEnter (const juce::MouseEvent&) override { hover = true; wake(); }
@@ -685,7 +765,8 @@ private:
         else hoverMix = hover ? 1.f : 0.f;
         return ! scale.settled (tg) || std::abs (hoverMix - (hover ? 1.f : 0.f)) > 0.004f;
     }
-    juce::String text;
+    juce::String text, shown;
+    int flashId = 0;
     bool hover = false, pressed = false;
     float hoverMix = 0.f;
     Spring scale { 1.f, 0.f };
@@ -755,7 +836,7 @@ private:
 class ThemeButton : public AnimatedBase
 {
 public:
-    enum class Icon { Theme, Options, Keyboard };
+    enum class Icon { Theme, Options, Keyboard, Pencil, Cursor };
     explicit ThemeButton (Icon i = Icon::Theme) : icon (i) { setMouseCursor (juce::MouseCursor::PointingHandCursor); }
     std::function<void()> onClick;
     void setActive (bool a) { if (a != active) { active = a; repaint(); } }
@@ -766,11 +847,41 @@ public:
         const auto c = b.getCentre();
         g.saveState();
         g.addTransform (juce::AffineTransform::scale (scale.x, scale.x, c.x, c.y));
-        const auto fill = (active && icon == Icon::Keyboard) ? P.primaryContainer : P.containerHigh;
+        const bool toggled = icon == Icon::Keyboard || icon == Icon::Pencil || icon == Icon::Cursor;   // these keep their state
+        const auto fill = (active && toggled) ? P.primaryContainer : P.containerHigh;
         g.setColour (fill);
-        g.fillEllipse (b);
-        g.setColour ((active && icon == Icon::Keyboard) ? P.onPrimaryContainer : P.onSurface);
-        if (icon == Icon::Keyboard)   // little piano
+        if (icon == Icon::Pencil || icon == Icon::Cursor)
+            g.fillRoundedRectangle (b, 10.f);     // the tools are rounded squares
+        else
+            g.fillEllipse (b);
+        g.setColour ((active && toggled) ? P.onPrimaryContainer : P.onSurface);
+        if (icon == Icon::Pencil)     // pencil with a round body and a round tip, tip at the lower left
+        {
+            juce::Path pen;
+            pen.startNewSubPath (-3.2f, -8.f);
+            pen.lineTo (3.2f, -8.f);
+            pen.lineTo (3.2f, 4.5f);
+            pen.lineTo (0.f, 9.5f);
+            pen.lineTo (-3.2f, 4.5f);
+            pen.closeSubPath();
+            pen = pen.createPathWithRoundedCorners (3.f);
+            pen.startNewSubPath (-3.2f, 2.5f);       // line between the body and the tip
+            pen.lineTo (3.2f, 2.5f);
+            g.strokePath (pen, juce::PathStrokeType (1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded),
+                          juce::AffineTransform::rotation (juce::MathConstants<float>::pi * 0.25f).translated (c.x, c.y));
+        }
+        else if (icon == Icon::Cursor)   // soft pointer arrow
+        {
+            juce::Path arrow;
+            arrow.startNewSubPath (-5.f, -8.f);
+            arrow.lineTo (-5.f, 6.5f); arrow.lineTo (-1.2f, 3.f); arrow.lineTo (1.5f, 9.f);
+            arrow.lineTo (4.5f, 7.7f); arrow.lineTo (1.8f, 2.f); arrow.lineTo (6.5f, 1.8f);
+            arrow.closeSubPath();
+            arrow = arrow.createPathWithRoundedCorners (2.6f);
+            g.strokePath (arrow, juce::PathStrokeType (1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded),
+                          juce::AffineTransform::translation (c.x - 0.5f, c.y - 0.5f));
+        }
+        else if (icon == Icon::Keyboard)   // little piano
         {
             const auto r = juce::Rectangle<float> (c.x - 10.f, c.y - 6.5f, 20.f, 13.f);
             g.drawRoundedRectangle (r, 2.5f, 1.6f);

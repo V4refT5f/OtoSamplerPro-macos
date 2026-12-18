@@ -6,7 +6,7 @@ using namespace oto;
 
 OtoProcessor::OtoProcessor()
     : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
-      apvts (*this, nullptr, "OtoSamplerState", createLayout())
+      apvts (*this, nullptr, "OtoSamplerState", createLayout (editLenSec))
 {
     pOscCount = apvts.getRawParameterValue (ids::oscCount);
     for (int s = 0; s < kMaxFx; ++s)
@@ -61,6 +61,7 @@ bool OtoProcessor::isBusesLayoutSupported (const BusesLayout& l) const
 void OtoProcessor::prepareToPlay (double sr, int)
 {
     for (auto& u : units) u->prepare (sr);
+    editSession.prepare (sr);
     fx.prepare (sr);
     mods.prepare (sr);
 }
@@ -368,6 +369,7 @@ void OtoProcessor::setSlices (int index, std::vector<float> v)
 void OtoProcessor::timerCallback()
 {
     for (auto& u : units) u->timerTick();
+    editSession.collectGarbage();
 }
 
 // ======================= OSC management =======================
@@ -514,6 +516,7 @@ void OtoProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuf
             for (int o = 0; o < count; ++o) units[(size_t) o]->handleMidi (msg);
         }
         for (int o = 0; o < count; ++o) units[(size_t) o]->render (buffer, pos, num);
+        editSession.render (buffer, pos, num);       // preview of the sample editor (the same output path as the OSCs, before the global effects)
         if (modulating) processFx (pos, num);
         pos = next;
     }
@@ -559,6 +562,7 @@ void OtoProcessor::getStateInformation (juce::MemoryBlock& dest)
         if (ref.raw != nullptr && ref.raw->getSize() <= 12u * 1024u * 1024u)   // embed the file so projects are portable
             state.setProperty (juce::Identifier (oscParamId ("sampleData", o)), ref.raw->toBase64Encoding(), nullptr);
     }
+    editSession.save (state);
     if (auto xml = state.createXml()) copyXmlToBinary (*xml, dest);
 }
 
@@ -568,6 +572,9 @@ void OtoProcessor::setStateInformation (const void* data, int size)
     if (xml == nullptr || ! xml->hasTagName (apvts.state.getType())) return;
     auto vt = juce::ValueTree::fromXml (*xml);
     mods.load (vt);   // also removes its properties from the tree
+
+    juce::ValueTree editSaved ("OtoEditSaved");
+    EditSession::extract (vt, editSaved);     // the sample editor state does not belong into the parameter tree
 
     struct Saved { juce::String b64, path, name; std::vector<float> slices; bool hasSlices = false; };
     std::array<Saved, kMaxOsc> saved;
@@ -621,6 +628,7 @@ void OtoProcessor::setStateInformation (const void* data, int size)
     }
     apvts.replaceState (vt);
     for (int s = 0; s < kMaxFx; ++s) setWsCurve (s, curves[(size_t) s], false);
+    editSession.restore (editSaved);
 
     if (oldProject)
     {

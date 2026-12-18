@@ -11,6 +11,7 @@
 #include "UI/WsEditor.h"
 #include "UI/VirtualKeyboard.h"
 #include "UI/ModPanel.h"
+#include "UI/EditPage.h"
 
 class OtoEditor : public juce::AudioProcessorEditor,
                   public juce::FileDragAndDropTarget,
@@ -34,6 +35,7 @@ public:
     // ---- modulation (ModHost) ----
     oto::ModMatrix& mods() override { return proc.mods; }
     void showModMenu (int source, const juce::String& paramId, juce::Component& from, juce::Point<int> pos) override;
+    void showEditMenu (juce::Component& from, juce::Point<int> pos, bool pitch, bool selection);   // curve menu of the sample editor
     void showModuleAddMenu (juce::Component& from, juce::Point<int> pos) override;
     void showModuleMenu (int code, juce::Component& from, juce::Point<int> pos) override;
     void showCurveMenu (int code, juce::Component& from, juce::Point<int> pos) override;
@@ -49,7 +51,7 @@ public:
     void pasteModule();
 
 private:
-    static constexpr int kMainW = 1260, kBaseW = kMainW + oto::ui::ModPanel::kWidth, kWaveExtra = 272, kBaseH = 580 + oto::ui::kBarH + kWaveExtra;   // the base form has a tall waveform area
+    static constexpr int kMainW = 1260, kBaseW = kMainW + oto::ui::ModPanel::kWidth, kWaveExtra = 308, kBaseH = 580 + oto::ui::kBarH + kWaveExtra;   // the base form has a tall waveform area; with the keyboard shown the height is 1048, which the default modulator panel (ENV x3, LFO x3, MACRO) needs
     static constexpr int kMinW = 900, kMaxW = 3840;
     static constexpr int kKbH = 108, kKbGap = 8;          // virtual keyboard height and the gap above it
     int baseH() const noexcept { return kBaseH + (kbVisible ? kKbH + kKbGap : 0); }
@@ -100,6 +102,8 @@ private:
     void toggleKeyboard();
     void togglePanel();
     void setMode (bool fx);   // false = Main (OSC pages), true = FX page
+    void openEdit (int osc);  // full screen sample editor (Edit button of the waveform)
+    void onEditClosed();
     void saveUi();
     juce::RangedAudioParameter& P (const char* id) { return *proc.apvts.getParameter (id); }
 
@@ -130,6 +134,7 @@ private:
     oto::ui::OptionsPanel panel;
     oto::ui::ModPanel modPanel;
     oto::ui::CurveOverlay curveOverlay;
+    oto::ui::EditPage editPage;                  // full screen sample editor, covers everything below the header
 
     int selected = 0, lastCount = -1;
     std::array<bool, oto::kMaxOsc> lastOn { true, true, true };   // OSC power states last shown
@@ -143,6 +148,8 @@ private:
     struct KeyWatch { int key = 0; bool down = false, pending = false; juce::uint32 edgeAt = 0; };
     std::array<KeyWatch, 4> watch;
     juce::uint32 keyHandledAt = 0;
+    bool undoDown = false, redoDown = false, undoPend = false, redoPend = false;   // Ctrl+Z / Ctrl+Y of the sample editor (see pollShortcuts)
+    juce::uint32 undoEdge = 0, redoEdge = 0;
     int heldIdx = -1;                       // shortcut whose key is still held down (blocks key repeat)
     int fadeFrom = -1;                      // page that is fading out while another one fades in
     float fadeT = 1.f;

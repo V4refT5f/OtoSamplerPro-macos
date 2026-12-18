@@ -4,6 +4,7 @@
 #include "Params.h"
 #include "OscUnit.h"
 #include "Dsp/Fx.h"
+#include "Edit/EditSession.h"
 #include "Mod/ModMatrix.h"
 
 class OtoProcessor : public juce::AudioProcessor,
@@ -79,8 +80,10 @@ public:
     int  pasteFx();
     int  duplicateFx (int slot);
 
+    std::atomic<double> editLenSec { 0.0 };   // length of the edited sample (Edit screen) in seconds; must precede apvts (Start / End show seconds)
     juce::AudioProcessorValueTreeState apvts;
     oto::ModMatrix mods { apvts };     // must be declared after apvts and before the OSC units
+    oto::EditSession editSession { apvts, editLenSec };   // sample editor (Edit screen): edited sample, background render and preview player
 
 private:
     struct OscClip

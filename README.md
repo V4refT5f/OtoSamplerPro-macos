@@ -1,5 +1,5 @@
 # OtoSamplerPro
-![OtoSamplerPro](otosamplerpro.png)
+![OtoSamplerPro](otosamplerpro%20.png)
 
 > **Note:** This repository is a temporary fork/mitigation to support building and running OtoSamplerPro on **macOS** (Universal `arm64` + `x86_64`: VST3, Audio Unit, and Standalone) while upstream is Windows-only.
 >

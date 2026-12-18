@@ -162,12 +162,11 @@ private:
 class FilterView : public juce::Component
 {
 public:
-    FilterView (juce::RangedAudioParameter& on, juce::RangedAudioParameter& hp, juce::RangedAudioParameter& lp)
-        : aOn (on, [this] (float v) { isOn = v > 0.5f; repaint(); }, nullptr),
-          aHp (hp, [this] (float v) { fHp = v; repaint(); }, nullptr),
+    FilterView (juce::RangedAudioParameter& hp, juce::RangedAudioParameter& lp)
+        : aHp (hp, [this] (float v) { fHp = v; repaint(); }, nullptr),
           aLp (lp, [this] (float v) { fLp = v; repaint(); }, nullptr)
     {
-        aOn.sendInitialUpdate(); aHp.sendInitialUpdate(); aLp.sendInitialUpdate();
+        aHp.sendInitialUpdate(); aLp.sendInitialUpdate();
     }
 
     void paint (juce::Graphics& g) override
@@ -211,7 +210,7 @@ public:
     }
 
 private:
-    bool isOn = false; float fHp = 20.f, fLp = 20000.f;
-    juce::ParameterAttachment aOn, aHp, aLp;
+    bool isOn = true; float fHp = 20.f, fLp = 20000.f;
+    juce::ParameterAttachment aHp, aLp;
 };
 }
