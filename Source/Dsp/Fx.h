@@ -202,6 +202,41 @@ inline float coefMs (double sr, float ms) noexcept
     return (float) (1.0 - std::exp (-1.0 / (0.001 * (double) std::max (0.01f, ms) * sr)));
 }
 
+// Auto gain warm-up. A plain one-pole follower starts from 0 with the gain at 1.0, so the first part of a sound is not corrected yet and is too loud
+// (the wet signal is louder than the dry one). After silence the energies are therefore averaged over the time since the onset (a running mean)
+// and the gain jumps to the first valid value, then both fall back to the speed of the knob.
+struct AgWarm
+{
+    int n = 0, k = 0, quiet = 0;
+    void reset() noexcept { n = 0; k = 0; quiet = 0; }
+};
+
+// eIn / eOut: smoothed energy before / after the effect; gain: the auto gain; inE / outE: the energy of this sample
+inline void agStep (AgWarm& w, float inE, float outE, float& eIn, float& eOut, float& gain,
+                    float aE, float aG, bool on, float gMin, float gMax, int quietN) noexcept
+{
+    if (inE < 1.0e-9f) { if (w.quiet < quietN) ++w.quiet; }
+    else w.quiet = 0;
+    if (w.quiet >= quietN) { eIn = 0.f; eOut = 0.f; w.n = 0; w.k = 0; }       // silence: the next onset starts the warm-up again
+
+    const float cE = std::max (aE, 1.f / (float) (w.n + 1));
+    if (w.n < (1 << 20)) ++w.n;
+    eIn  += cE * (inE - eIn);
+    eOut += cE * (outE - eOut);
+
+    float target = gain;
+    bool valid = false;
+    if (! on) { target = 1.f; w.k = 0; }
+    else if (eIn > 1e-7f && eOut > 1e-10f)
+    {
+        target = std::min (gMax, std::max (gMin, std::sqrt (eIn / eOut)));
+        valid = true;
+    }
+    const float cG = valid ? std::max (aG, 1.f / (float) (w.k + 1)) : aG;
+    if (valid && w.k < (1 << 20)) ++w.k;
+    gain += cG * (target - gain);
+}
+
 inline int nextPow2 (int v) noexcept
 {
     int p = 1;
@@ -920,6 +955,7 @@ public:
         lookN = std::max (1, (int) std::lround (kLookMs * 0.001 * sr));
         for (auto& set : dly) for (auto& d : set) d.setSize (lookN);
         for (auto& d : dryDly) d.setSize (lookN);
+        refDly.setSize (lookN);
         timeT = -1.f;
         lastX1 = lastX2 = -1.f;
         single = false;
@@ -938,7 +974,8 @@ public:
         for (int k = 0; k < kSets; ++k) { env[k] = 0.f; envF[k] = 0.f; gr[k] = 0.f; lv[k] = -120.f; }
         for (auto& set : dly) for (auto& d : set) d.clear();
         for (auto& d : dryDly) d.clear();
-        agIn = agOut = 0.f; agGain = 1.f;
+        refDly.clear();
+        agIn = agOut = 0.f; agGain = 1.f; agW.reset();
     }
 
     void setParams (const FxParams& p)
@@ -1056,13 +1093,9 @@ private:
     // refEnergy: mean square of the input after the Input knob, weighted by the gain of each band; ol / orr: the compressed signal, corrected in place.
     void autoGain (double refEnergy, double& ol, double& orr) noexcept
     {
-        agIn  += agE * ((float) refEnergy - agIn);
-        agOut += agE * ((float) (0.5 * (ol * ol + orr * orr)) - agOut);
-        float target = agGain;
-        if (! agOn) target = 1.f;
-        else if (agIn > 1e-7f && agOut > 1e-10f)
-            target = std::min (agMax, std::max (agMin, std::sqrt (agIn / agOut)));
-        agGain += agG * (target - agGain);
+        // the audio path is delayed by the look-ahead: the reference energy gets the same delay, otherwise the input energy runs ahead of the output energy
+        const float refD = (float) refDly.process (refEnergy);
+        fxdetail::agStep (agW, refD, (float) (0.5 * (ol * ol + orr * orr)), agIn, agOut, agGain, agE, agG, agOn, agMin, agMax, std::max (1, (int) (0.05 * sr)));
         ol *= (double) agGain;
         orr *= (double) agGain;
     }
@@ -1142,6 +1175,8 @@ private:
     std::array<Split, 2> xo;
     std::array<std::array<Delay, 2>, kSets> dly;
     std::array<Delay, 2> dryDly;
+    Delay refDly;
+    fxdetail::AgWarm agW;
     float env[kSets] = {}, envF[kSets] = {}, gr[kSets] = {}, lv[kSets] = { -120.f, -120.f, -120.f, -120.f };
     float aAtk[kSets] = { 0.01f, 0.01f, 0.01f, 0.01f }, aRel[kSets] = { 0.001f, 0.001f, 0.001f, 0.001f };
     float gainT[kSets] = { 1.f, 1.f, 1.f, 1.f }, gainS[kSets] = { 1.f, 1.f, 1.f, 1.f };
@@ -1548,8 +1583,8 @@ public:
         rmFade = 0.f; rmActive = false; cpFade = 0.f; cpActive = false; siFade = 0.f; siActive = false;
         eqFade = 0.f; eqActive = false; flFade = 0.f; flActive = false;
         distMixS = 0.f; distActive = false; phFade = 0.f; phActive = false; choFade = 0.f; choActive = false; revFade = 0.f; revActive = false; delFade = 0.f; delActive = false; delLevelS = 0.f;
-        tsFade = 0.f; tsActive = false; tsMixS = 1.f; tsOutS = 1.f; tsEIn = tsEOut = 0.f; tsAg = 1.f; tsGdb = 0.f;
-        eIn = eOut = 0.f; agGain = 1.f; env = 0.f; duckK = 0.f; revLevelS = 0.f; outS = 1.f;
+        tsFade = 0.f; tsActive = false; tsMixS = 1.f; tsOutS = 1.f; tsEIn = tsEOut = 0.f; tsAg = 1.f; tsGdb = 0.f; agWTs.reset();
+        eIn = eOut = 0.f; agGain = 1.f; agWDist.reset(); env = 0.f; duckK = 0.f; revLevelS = 0.f; outS = 1.f;
     }
 
     // Nothing is sounding and nothing is fading: the unit passes the signal through unchanged (the chain skips it)
@@ -1608,7 +1643,7 @@ private:
         dist.setParams (p.distType, p.distDriveDb, p.distBody, p.distWarm, p.distToneHz, p.wsCurve);
         distMixT = p.distOn ? p.distMix : 0.f;
         const bool nowDist = p.distOn || distMixS > 1e-4f;
-        if (distActive && ! nowDist) { dist.reset(); eIn = eOut = 0.f; agGain = 1.f; }
+        if (distActive && ! nowDist) { dist.reset(); eIn = eOut = 0.f; agGain = 1.f; agWDist.reset(); }
         distActive = nowDist;
         agOn = p.agOn;
         aE = fxdetail::coefMs (sr, p.agSpeedMs);
@@ -1642,7 +1677,7 @@ private:
         delLevelT = p.delLevel;
         tsFadeT = p.tsOn ? 1.f : 0.f;
         const bool nowTs = p.tsOn || tsFade > 1e-4f;
-        if (tsActive && ! nowTs) { ts.reset(); tsEIn = tsEOut = 0.f; tsAg = 1.f; tsGdb = 0.f; }
+        if (tsActive && ! nowTs) { ts.reset(); tsEIn = tsEOut = 0.f; tsAg = 1.f; tsGdb = 0.f; agWTs.reset(); }
         tsActive = nowTs;
         ts.setParams (p.tsAttack, p.tsSustain, p.tsSpeed);
         tsMixT = p.tsMix;
@@ -1699,13 +1734,7 @@ private:
             dl = l + (sl - l) * distMixS;
             dr = r + (sr2 - r) * distMixS;
 
-            eIn  += aE * (0.5f * (l * l + r * r) - eIn);
-            eOut += aE * (0.5f * (dl * dl + dr * dr) - eOut);
-            float target = agGain;
-            if (! agOn) target = 1.f;
-            else if (eIn > 1e-7f && eOut > 1e-10f)
-                target = std::min (agMax, std::max (agMin, std::sqrt (eIn / eOut)));
-            agGain += aG * (target - agGain);
+            fxdetail::agStep (agWDist, 0.5f * (l * l + r * r), 0.5f * (dl * dl + dr * dr), eIn, eOut, agGain, aE, aG, agOn, agMin, agMax, std::max (1, (int) (0.05 * sr)));
             dl *= agGain; dr *= agGain;
         }
 
@@ -1720,13 +1749,7 @@ private:
             const float shl = dl + (dl * gl - dl) * tsMixS, shr = dr + (dr * gl - dr) * tsMixS;
 
             // auto gain: the loudness after the shaper follows the loudness before it (the same as the distortion's)
-            tsEIn  += aE * (0.5f * (dl * dl + dr * dr) - tsEIn);
-            tsEOut += aE * (0.5f * (shl * shl + shr * shr) - tsEOut);
-            float target = tsAg;
-            if (! agOn) target = 1.f;
-            else if (tsEIn > 1e-7f && tsEOut > 1e-10f)
-                target = std::min (agMax, std::max (agMin, std::sqrt (tsEIn / tsEOut)));
-            tsAg += aG * (target - tsAg);
+            fxdetail::agStep (agWTs, 0.5f * (dl * dl + dr * dr), 0.5f * (shl * shl + shr * shr), tsEIn, tsEOut, tsAg, aE, aG, agOn, agMin, agMax, std::max (1, (int) (0.05 * sr)));
 
             const float k = tsAg * tsOutS;
             dl += (shl * k - dl) * tsFade;
@@ -1861,6 +1884,7 @@ private:
 
     bool distActive = false, agOn = true, phActive = false, choActive = false, revActive = false, delActive = false, duckOn = true;
     float distMixS = 0.f, distMixT = 0.f, phFade = 0.f, phFadeT = 0.f, choFade = 0.f, choFadeT = 0.f, smooth10 = 0.002f, fadeCoef = 0.001f;
+    fxdetail::AgWarm agWDist, agWTs;
     float eIn = 0.f, eOut = 0.f, agGain = 1.f, aE = 0.001f, aG = 0.001f, agMin = 0.25f, agMax = 4.f;
     float revFade = 0.f, revFadeT = 0.f, revLevelS = 0.f, revLevelT = 0.f, width = 1.f;
     float delFade = 0.f, delFadeT = 0.f, delLevelS = 0.f, delLevelT = 0.35f;
