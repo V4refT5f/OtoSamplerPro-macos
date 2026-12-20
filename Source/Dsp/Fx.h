@@ -204,7 +204,8 @@ inline float coefMs (double sr, float ms) noexcept
 
 // Auto gain warm-up. A plain one-pole follower starts from 0 with the gain at 1.0, so the first part of a sound is not corrected yet and is too loud
 // (the wet signal is louder than the dry one). After silence the energies are therefore averaged over the time since the onset (a running mean)
-// and the gain jumps to the first valid value, then both fall back to the speed of the knob.
+// and the gain jumps to the first valid value, then both fall back to the speed of the knob. The mean forgets the first samples quickly
+// (weight 4 / (n + 4)), so a start-up ramp of the effect itself does not stay in the average.
 struct AgWarm
 {
     int n = 0, k = 0, quiet = 0;
@@ -219,7 +220,7 @@ inline void agStep (AgWarm& w, float inE, float outE, float& eIn, float& eOut, f
     else w.quiet = 0;
     if (w.quiet >= quietN) { eIn = 0.f; eOut = 0.f; w.n = 0; w.k = 0; }       // silence: the next onset starts the warm-up again
 
-    const float cE = std::max (aE, 1.f / (float) (w.n + 1));
+    const float cE = std::max (aE, 4.f / (float) (w.n + 4));
     if (w.n < (1 << 20)) ++w.n;
     eIn  += cE * (inE - eIn);
     eOut += cE * (outE - eOut);
@@ -232,7 +233,7 @@ inline void agStep (AgWarm& w, float inE, float outE, float& eIn, float& eOut, f
         target = std::min (gMax, std::max (gMin, std::sqrt (eIn / eOut)));
         valid = true;
     }
-    const float cG = valid ? std::max (aG, 1.f / (float) (w.k + 1)) : aG;
+    const float cG = valid ? std::max (aG, 4.f / (float) (w.k + 4)) : aG;
     if (valid && w.k < (1 << 20)) ++w.k;
     gain += cG * (target - gain);
 }
@@ -296,6 +297,13 @@ public:
             toneOn = toneHz < 19000.f;
             if (toneOn) for (auto& b : tone) b.set (0, sr, (double) toneHz, 0.707);
         }
+    }
+
+    // the smoothed values jump to their targets (no ramp from the defaults)
+    void snap() noexcept
+    {
+        driveS = drive; bodyS = bodyGain; biasS = bias;
+        for (int k = 0; k < 3; ++k) wS[k] = wT[k];
     }
 
     void tick() noexcept
@@ -1034,6 +1042,13 @@ public:
         }
     }
 
+    // the smoothed values jump to their targets (no ramp from the defaults)
+    void snap() noexcept
+    {
+        depthS = depthT; inS = inT; outS = outT; mixS = mixT;
+        for (int k = 0; k < kSets; ++k) { gainS[k] = gainT[k]; dnS[k] = dnT[k]; upS[k] = upT[k]; }
+    }
+
     // gain applied by the compression to a set at the last sample (dB), and the detected level (dB), for the display
     float grDb (int k) const noexcept { return gr[k]; }
     float levelDb (int k) const noexcept { return lv[k]; }
@@ -1585,7 +1600,11 @@ public:
         distMixS = 0.f; distActive = false; phFade = 0.f; phActive = false; choFade = 0.f; choActive = false; revFade = 0.f; revActive = false; delFade = 0.f; delActive = false; delLevelS = 0.f;
         tsFade = 0.f; tsActive = false; tsMixS = 1.f; tsOutS = 1.f; tsEIn = tsEOut = 0.f; tsAg = 1.f; tsGdb = 0.f; agWTs.reset();
         eIn = eOut = 0.f; agGain = 1.f; agWDist.reset(); env = 0.f; duckK = 0.f; revLevelS = 0.f; outS = 1.f;
+        fresh = true;
     }
+
+    // The unit was skipped by the chain (nothing to do): a later switch-on is a normal fade-in, not a start from scratch
+    void markUsed() noexcept { fresh = false; }
 
     // Nothing is sounding and nothing is fading: the unit passes the signal through unchanged (the chain skips it)
     bool isIdle() const noexcept
@@ -1719,6 +1738,17 @@ private:
         aAtk = fxdetail::coefMs (sr, p.duckAtkMs);
         aRel = fxdetail::coefMs (sr, p.duckRelMs);
         outT = dbToGain (p.outDb);
+
+        // First block after prepare / reset (for example the start of an offline render, where the first note can be in the very first block):
+        // the fade-ins and smoothers of the effects with Auto Gain start at their final values. Otherwise the start-up ramp of the effect
+        // is measured by the Auto Gain, and the first part of the sound is too loud. The signal is silent at this point in live use.
+        if (fresh)
+        {
+            fresh = false;
+            if (distActive) { distMixS = distMixT; dist.snap(); }
+            if (tsActive) { tsFade = tsFadeT; tsMixS = tsMixT; tsOutS = tsOutT; }
+            if (cpActive) { cpFade = cpFadeT; comp.snap(); }
+        }
     }
 
     void frame (float& l, float& r, float& peak, float& duckMax) noexcept
@@ -1885,6 +1915,7 @@ private:
     bool distActive = false, agOn = true, phActive = false, choActive = false, revActive = false, delActive = false, duckOn = true;
     float distMixS = 0.f, distMixT = 0.f, phFade = 0.f, phFadeT = 0.f, choFade = 0.f, choFadeT = 0.f, smooth10 = 0.002f, fadeCoef = 0.001f;
     fxdetail::AgWarm agWDist, agWTs;
+    bool fresh = true;
     float eIn = 0.f, eOut = 0.f, agGain = 1.f, aE = 0.001f, aG = 0.001f, agMin = 0.25f, agMax = 4.f;
     float revFade = 0.f, revFadeT = 0.f, revLevelS = 0.f, revLevelT = 0.f, width = 1.f;
     float delFade = 0.f, delFadeT = 0.f, delLevelS = 0.f, delLevelT = 0.35f;
@@ -1930,7 +1961,7 @@ public:
         for (int i = 0; i < kMaxFx; ++i)
         {
             auto& u = units[(size_t) i];
-            if (p[(size_t) i].isOff() && u.isIdle()) { u.clearMeters(); continue; }   // empty / switched off insert: no work at all
+            if (p[(size_t) i].isOff() && u.isIdle()) { u.clearMeters(); u.markUsed(); continue; }   // empty / switched off insert: no work at all
             u.process (L, R, n, p[(size_t) i]);
         }
     }
