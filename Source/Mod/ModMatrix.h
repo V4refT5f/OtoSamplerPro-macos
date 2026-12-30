@@ -221,7 +221,7 @@ public:
     {
         if (index.find (id) == index.end()) return false;
         const auto base = id.upToFirstOccurrenceOf ("_", false, false);
-        for (const char* no : { "root", "preHp", "preLp", "sliceSens", "oscCount", "loopStart", "loopEnd", "lfoMode", "envMode", "editStart", "editEnd" })
+        for (const char* no : { "root", "preHp", "preLp", "preHpSlope", "preLpSlope", "sliceSens", "oscCount", "loopStart", "loopEnd", "lfoMode", "envMode", "editStart", "editEnd" })
             if (base == no) return false;
         return true;
     }

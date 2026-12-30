@@ -5,7 +5,7 @@ if(APPLE AND NOT DEFINED CMAKE_OSX_DEPLOYMENT_TARGET)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Minimum macOS deployment version")
 endif()
 
-project(OtoSamplerPro VERSION 2.25.0 LANGUAGES C CXX)
+project(OtoSamplerPro VERSION 2.28.1 LANGUAGES C CXX)
 
 # CMake 4.x no longer accepts projects that ask for a policy version below 3.5 (some JUCE dependencies do)
 if(NOT DEFINED CMAKE_POLICY_VERSION_MINIMUM)

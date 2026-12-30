@@ -104,7 +104,7 @@ rem ---- license texts for distribution, collected from the sources that were ac
 set "JSRC=%BDIR%\_deps\juce-src"
 set "LIC=%DIST%\licenses"
 mkdir "%LIC%" >nul 2>&1
-copy /Y "%~dp0LICENSE" "%LIC%\OtoSamplerPro-AGPL-3.0.txt" >nul
+if exist "%~dp0LICENSE" copy /Y "%~dp0LICENSE" "%LIC%\OtoSamplerPro-AGPL-3.0.txt" >nul
 if exist "%~dp0THIRD_PARTY_NOTICES.md" copy /Y "%~dp0THIRD_PARTY_NOTICES.md" "%LIC%\" >nul
 if exist "%JSRC%\LICENSE.md" copy /Y "%JSRC%\LICENSE.md" "%LIC%\JUCE-LICENSE.md" >nul
 for /f "delims=" %%V in ('git -C "%JSRC%" describe --tags --always 2^>nul') do (echo JUCE %%V)> "%LIC%\JUCE-VERSION.txt"

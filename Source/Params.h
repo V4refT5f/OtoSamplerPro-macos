@@ -61,6 +61,8 @@ inline constexpr const char* bendRange = "bendRange";
 inline constexpr const char* preOn = "preOn";
 inline constexpr const char* preHp = "preHp";
 inline constexpr const char* preLp = "preLp";
+inline constexpr const char* preHpSlope = "preHpSlope";
+inline constexpr const char* preLpSlope = "preLpSlope";
 
 inline constexpr const char* formantShift = "formantShift";   // formant shift in semitones (-12..+12), pitch stays
 inline constexpr const char* oscType = "oscType";       // 0 = Sampler, 1 = Slicer
@@ -179,14 +181,14 @@ inline constexpr const char* fxDuckAmt = "fxDuckAmt";   // Ducking amount: used 
 namespace oto
 {
 // Every per-OSC parameter (used by copy / paste / reset)
-inline const std::array<const char*, 34> kOscParamIds = {
+inline const std::array<const char*, 36> kOscParamIds = {
     ids::oscOn, ids::volume, ids::pitch, ids::fine, ids::root, ids::normalize, ids::start, ids::velocity,
     ids::loopOn, ids::loopStart, ids::loopEnd, ids::loopXfade,
     ids::formantHold, ids::formantShift, ids::speedHold, ids::denoise, ids::flatten,
     ids::attack, ids::decay, ids::sustain, ids::release,
     ids::vibRate, ids::vibDepth, ids::vibDelay,
     ids::glide, ids::mono, ids::bendRange,
-    ids::preOn, ids::preHp, ids::preLp,
+    ids::preOn, ids::preHp, ids::preLp, ids::preHpSlope, ids::preLpSlope,
     ids::oscType, ids::sliceSens,
     ids::uniVoices, ids::uniDetune };
 
@@ -252,6 +254,14 @@ inline void addFxParams (juce::AudioProcessorValueTreeState::ParameterLayout& la
     auto parseHz = [] (const String& t) { auto s = t.trim().toLowerCase(); return s.contains ("k") ? s.getFloatValue() * 1000.f : s.getFloatValue(); };
     auto fmtDbMute = [=] (float v, int) { return v <= -17.95f ? String ("-inf dB") : sign (v) + String (v, 1) + " dB"; };
     auto fmtBal = [] (float v, int) { const int pc = juce::roundToInt (std::abs (v) * 100.f); return pc == 0 ? String ("C") : (v < 0.f ? String ("L ") : String ("R ")) + String (pc) + " %"; };
+    auto parseDbMute = [] (const String& t) { return t.containsIgnoreCase ("inf") ? -18.f : t.getFloatValue(); };
+    auto parseBal = [] (const String& t)
+    {
+        const auto s = t.trim().toUpperCase();
+        if (s.startsWithChar ('L')) return -std::abs (s.substring (1).getFloatValue()) / 100.f;
+        if (s.startsWithChar ('R')) return  std::abs (s.substring (1).getFloatValue()) / 100.f;
+        return s.getFloatValue() / 100.f;
+    };
     auto fmtBass = [] (float v, int) { return v < 20.f ? String ("Off") : String (juce::roundToInt (v)) + " Hz"; };
     auto fmtQ = [] (float v, int) { return String (v, 2); };
     auto fmtSec = [] (float v, int) { return String (v, 2) + " s"; };
@@ -356,10 +366,10 @@ inline void addFxParams (juce::AudioProcessorValueTreeState::ParameterLayout& la
     // ---- stereo imager: Mid / Side levels, width, bass mono, balance ----
     addBool (fxParamId (ids::fxSiOn, slot), "Imager On", false);
     addFloat (fxParamId (ids::fxSiWidth, slot), "Imager Width", { 0.f, 2.f, 0.01f }, 1.f, fmtPct, parsePct);
-    addFloat (fxParamId (ids::fxSiMid, slot), "Imager Mid", { -18.f, 18.f, 0.1f }, 0.f, fmtDbMute, parseNum);
-    addFloat (fxParamId (ids::fxSiSide, slot), "Imager Side", { -18.f, 18.f, 0.1f }, 0.f, fmtDbMute, parseNum);
+    addFloat (fxParamId (ids::fxSiMid, slot), "Imager Mid", { -18.f, 18.f, 0.1f }, 0.f, fmtDbMute, parseDbMute);
+    addFloat (fxParamId (ids::fxSiSide, slot), "Imager Side", { -18.f, 18.f, 0.1f }, 0.f, fmtDbMute, parseDbMute);
     addFloat (fxParamId (ids::fxSiBass, slot), "Imager Bass Mono", { 0.f, 500.f, 1.f }, 0.f, fmtBass, parseNum);
-    addFloat (fxParamId (ids::fxSiBal, slot), "Imager Balance", { -1.f, 1.f, 0.01f }, 0.f, fmtBal, parsePct);
+    addFloat (fxParamId (ids::fxSiBal, slot), "Imager Balance", { -1.f, 1.f, 0.01f }, 0.f, fmtBal, parseBal);
     addFloat (fxParamId (ids::fxSiOut, slot), "Imager Output", { -18.f, 18.f, 0.1f }, 0.f, fmtDb, parseNum);
     addFloat (fxParamId (ids::fxSiMix, slot), "Imager Mix", { 0.f, 1.f, 0.01f }, 1.f, fmtPct, parsePct);
 
@@ -533,6 +543,11 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout (const s
         auto parseHz = [] (const String& t) { auto s = t.trim().toLowerCase(); return s.contains ("k") ? s.getFloatValue() * 1000.f : s.getFloatValue(); };
         addFloat (ids::preHp, "Pre HP Cutoff", { 20.f, 20000.f, 1.f }, 20.f, fmtHz, parseHz, 600.f);
         addFloat (ids::preLp, "Pre LP Cutoff", { 20.f, 20000.f, 1.f }, 20000.f, fmtHz, parseHz, 3000.f);
+        // slopes are edited on the Pre-filter graph (no knobs)
+        auto fmtSlope = [] (float v, int) { return String (v, 0) + " dB/oct"; };
+        auto parseSlope = [] (const String& t) { return t.getFloatValue(); };
+        addFloat (ids::preHpSlope, "Pre HP Slope", { 6.f, 96.f, 6.f }, 96.f, fmtSlope, parseSlope);
+        addFloat (ids::preLpSlope, "Pre LP Slope", { 6.f, 96.f, 6.f }, 96.f, fmtSlope, parseSlope);
 
         // ---- unison ----
         layout.add (std::make_unique<AudioParameterInt> (PID { oscParamId (ids::uniVoices, osc), 1 }, oscName ("Unison Voice"), 1, kMaxUnison, 1));
@@ -566,13 +581,14 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout (const s
     auto modFloat = [&] (const String& id, const String& name, NormalisableRange<float> r, float def, ToText toText, float centre)
     {
         if (centre > 0.f) r.setSkewForCentre (centre);
+        const bool percent = r.end <= 1.f;     // 0..1 parameters are shown in %, so a plain number is a percentage too
         layout.add (std::make_unique<AudioParameterFloat> (PID { id, 2 }, name, r, def,
                     AudioParameterFloatAttributes().withStringFromValueFunction (toText)
-                        .withValueFromStringFunction ([] (const String& t)
+                        .withValueFromStringFunction ([percent] (const String& t)
                         {
                             const float v = t.getFloatValue();
                             const auto s = t.trim().toLowerCase();
-                            if (s.endsWith ("%")) return v / 100.f;
+                            if (percent || s.endsWith ("%")) return v / 100.f;
                             return s.endsWith ("s") && ! s.endsWith ("ms") ? v * 1000.f : v;
                         })));
     };

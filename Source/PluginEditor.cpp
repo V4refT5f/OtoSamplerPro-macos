@@ -69,6 +69,24 @@ OtoEditor::OtoEditor (OtoProcessor& p)
     menu.onPick = [this] (int id)
     {
         enum { kCopy = 1, kPaste, kDuplicate, kDelete, kToggle, kAddPh = 10, kDelPh, kAutoPh, kResetPh, kWsBase = 20, kFxAddBase = 40, kFxLeft = 60, kFxRight, kFxRemove, kFxCopy, kFxPaste, kFxDuplicate };
+        if (id >= 300 && id < 310)      // context menu of a value box
+        {
+            if (auto* box = dynamic_cast<oto::ui::ValueBox*> (ctxText.getComponent()))
+            {
+                box->newTransaction();
+                switch (id - 300)
+                {
+                    case 0: box->cutToClipboard();      break;
+                    case 1: box->copyToClipboard();     break;
+                    case 2: box->pasteFromClipboard();  break;
+                    case 3: box->insertTextAtCaret ({}); break;
+                    case 4: box->selectAll();           break;
+                    case 5: box->undo();                break;
+                    default: box->redo();               break;
+                }
+            }
+            return;
+        }
         if (id >= 200 && id < 210)      // curve menu of the sample editor: Flatten / Smooth / Snap / Reset
         {
             editPage.runCurveOp (id - 200);
@@ -166,7 +184,12 @@ void OtoEditor::togglePanel()
 void OtoEditor::mouseDown (const juce::MouseEvent& e)
 {
     // clicking anywhere in the editor (except in a text box) gives it the keyboard focus, so the shortcuts work
-    if (isParentOf (e.eventComponent) && dynamic_cast<juce::TextEditor*> (e.eventComponent) == nullptr)
+    // A knob opens its value box in its own mouseDown, which runs before this listener: do not take the focus back from it
+    auto* typing = dynamic_cast<juce::TextEditor*> (juce::Component::getCurrentlyFocusedComponent());
+    const bool boxOfClicked = typing != nullptr && typing->getParentComponent() == e.eventComponent;
+
+    const bool textMenuClick = e.eventComponent == &menu && menu.isForTextBox();   // the value box keeps the focus
+    if (! boxOfClicked && ! textMenuClick && isParentOf (e.eventComponent) && dynamic_cast<juce::TextEditor*> (e.eventComponent) == nullptr)
         if (! hasKeyboardFocus (false)) grabKeyboardFocus();
 
     const bool openedByThisClick = e.mods.isPopupMenu() && juce::Time::getMillisecondCounter() - menuShownMs < 150;
@@ -261,6 +284,43 @@ void OtoEditor::showModMenu (int source, const juce::String& paramId, juce::Comp
                  M::entry (121, "Reset Amount", "", true),
                  M::divider(),
                  M::entry (122, "Remove", "", true) });
+}
+
+// Right click in the value box of a knob: same menu UI as the OSC tabs
+void OtoEditor::showTextMenu (juce::TextEditor& box, juce::Point<int> pos)
+{
+    ctxText = &box;
+    menuShownMs = juce::Time::getMillisecondCounter();
+    const bool selected = ! box.getHighlightedRegion().isEmpty();
+    using M = oto::ui::OscMenu;
+    menu.show (canvas.getLocalBounds(), canvas.getLocalPoint (&box, pos),
+               { M::entry (300, "Cut", shortcutKey ("X"), selected),
+                 M::entry (301, "Copy", shortcutKey ("C"), selected),
+                 M::entry (302, "Paste", shortcutKey ("V"), juce::SystemClipboard::getTextFromClipboard().isNotEmpty()),
+                 M::entry (303, "Delete", "Del", selected),
+                 M::divider(),
+                 M::entry (304, "Select All", shortcutKey ("A"), box.getTotalNumChars() > 0),
+                 M::divider(),
+                 M::entry (305, "Undo", shortcutKey ("Z"), true),
+                 M::entry (306, "Redo", shortcutKey ("Y"), true) },
+               false);
+}
+
+// Up / Down / Return / Escape drive the menu; any other key closes it and is typed as usual
+bool OtoEditor::textMenuKey (const juce::KeyPress& k)
+{
+    if (! menu.isOpen() || ! menu.isForTextBox()) return false;
+    if (k == juce::KeyPress::escapeKey || k == juce::KeyPress::upKey || k == juce::KeyPress::downKey
+        || k == juce::KeyPress::returnKey)
+        return menu.keyPressed (k);
+    menu.hide();
+    return false;
+}
+
+void OtoEditor::hideTextMenu()
+{
+    if (menu.isForTextBox()) menu.hide();
+    ctxText = nullptr;
 }
 
 void OtoEditor::showEditMenu (juce::Component& from, juce::Point<int> pos, bool pitch, bool selection)

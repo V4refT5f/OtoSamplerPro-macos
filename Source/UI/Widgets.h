@@ -4,6 +4,48 @@
 
 namespace oto::ui
 {
+// Rounded value box used by the knobs (same shape language as the buttons and panels)
+class ValueBox : public juce::TextEditor
+{
+public:
+    using juce::TextEditor::newTransaction;
+
+    // Right click: the editor draws the context menu (same UI as the OSC tabs) instead of the stock JUCE popup
+    std::function<void (juce::Point<int>)> onContext;
+    std::function<bool (const juce::KeyPress&)> onMenuKey;   // keys go to the open menu first
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        popupClick = e.mods.isPopupMenu();
+        if (popupClick) { if (onContext) onContext (e.getPosition()); return; }
+        juce::TextEditor::mouseDown (e);
+    }
+    void mouseDrag (const juce::MouseEvent& e) override { if (! popupClick) juce::TextEditor::mouseDrag (e); }
+    void mouseUp (const juce::MouseEvent& e) override { if (! popupClick) juce::TextEditor::mouseUp (e); }
+    void mouseDoubleClick (const juce::MouseEvent& e) override { if (! e.mods.isPopupMenu()) juce::TextEditor::mouseDoubleClick (e); }
+    bool keyPressed (const juce::KeyPress& k) override
+    {
+        if (onMenuKey && onMenuKey (k)) return true;
+        return juce::TextEditor::keyPressed (k);
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        g.setColour (pal().containerHigh);
+        g.fillRoundedRectangle (getLocalBounds().toFloat(), radius());
+        juce::TextEditor::paint (g);
+    }
+    void paintOverChildren (juce::Graphics& g) override
+    {
+        g.setColour (pal().primary);
+        g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (0.75f), radius() - 0.75f, 1.5f);
+    }
+
+private:
+    float radius() const { return (float) getHeight() * 0.5f; }
+    bool popupClick = false;
+};
+
 // ------------------------- Knob -------------------------
 class Knob : public AnimatedBase,
              public juce::DragAndDropTarget
@@ -106,6 +148,11 @@ public:
     void mouseEnter (const juce::MouseEvent&) override { hover = true; wake(); }
     void mouseExit  (const juce::MouseEvent&) override { hover = false; wake(); }
 
+    void mouseMove (const juce::MouseEvent& e) override
+    {
+        setMouseCursor (valueArea().contains (e.position) ? juce::MouseCursor::IBeamCursor : juce::MouseCursor::NormalCursor);
+    }
+
     void mouseDown (const juce::MouseEvent& e) override
     {
         const int badge = badgeAt (e.position);
@@ -120,14 +167,15 @@ public:
             repaint();
             return;
         }
-        if (e.mods.isPopupMenu())                            // right click = type a value
-        {
-            openTextBox();
-            return;
-        }
+        if (e.mods.isPopupMenu()) return;
         if (e.mods.isCtrlDown() || e.mods.isCommandDown())   // Ctrl+click = reset
         {
             attachment.setValueAsCompleteGesture (param.convertFrom0to1 (param.getDefaultValue()));
+            return;
+        }
+        if (valueArea().contains (e.position))               // left click on the number = type a value
+        {
+            openTextBox();
             return;
         }
         pressed = true; dragStart = normTarget;
@@ -162,7 +210,7 @@ public:
     }
     void mouseDoubleClick (const juce::MouseEvent& e) override   // double click = reset to the default value
     {
-        if (e.mods.isPopupMenu()) return;
+        if (e.mods.isPopupMenu() || valueArea().contains (e.position)) return;
         const int badge = badgeAt (e.position);
         if (badge >= 0)                                      // double click on a badge = remove the modulation
         {
@@ -204,6 +252,7 @@ public:
 private:
     ModHost* host() const { return findParentComponentOfClass<ModHost>(); }
 
+    juce::Rectangle<float> valueArea() const { return { 0.f, 73.f, (float) getWidth(), 18.f }; }   // the number under the dial
     juce::Rectangle<float> badgeRect (int i) const { return { (float) getWidth() - 15.f, 1.f + 16.f * (float) i, 15.f, 15.f }; }
     int badgeAt (juce::Point<float> p) const
     {
@@ -313,18 +362,23 @@ private:
 
     void openTextBox()
     {
-        box = std::make_unique<juce::TextEditor>();
+        if (box != nullptr) { box->grabKeyboardFocus(); return; }
+        box = std::make_unique<ValueBox>();
+        box->setPopupMenuEnabled (false);
+        box->onContext = [this] (juce::Point<int> p) { if (auto* h = host()) h->showTextMenu (*box, p); };
+        box->onMenuKey = [this] (const juce::KeyPress& k) { auto* h = host(); return h != nullptr && h->textMenuKey (k); };
         const auto& P = pal();
         box->setFont (font (13.f, true));
         box->setJustification (juce::Justification::centred);
-        box->setColour (juce::TextEditor::backgroundColourId, P.containerHigh);
+        box->setColour (juce::TextEditor::backgroundColourId, juce::Colours::transparentBlack);
+        box->setIndents (4, 0);
+        box->setBorder ({});
         box->setColour (juce::TextEditor::textColourId, P.onSurface);
-        box->setColour (juce::TextEditor::outlineColourId, P.primary);
-        box->setColour (juce::TextEditor::focusedOutlineColourId, P.primary);
         box->setColour (juce::CaretComponent::caretColourId, P.primary);
         box->setColour (juce::TextEditor::highlightColourId, P.primaryContainer);
         box->setColour (juce::TextEditor::highlightedTextColourId, P.onPrimaryContainer);
-        box->setText (param.getCurrentValueAsText(), false);
+        boxStartText = param.getCurrentValueAsText();
+        box->setText (boxStartText, false);
         box->setBounds (2, 72, getWidth() - 4, 20);
         addAndMakeVisible (*box);
         box->grabKeyboardFocus();
@@ -337,11 +391,14 @@ private:
     void finish (bool commit)
     {
         if (box == nullptr) return;
-        const auto text = box->getText();
+        const auto text = box->getText().trim();
+        // unchanged or empty text keeps the value (the shown text is rounded, so writing it back would move the value)
+        commit = commit && text.isNotEmpty() && text != boxStartText;
         juce::Component::SafePointer<Knob> safe (this);
         juce::MessageManager::callAsync ([safe, text, commit]
         {
             if (safe == nullptr || safe->box == nullptr) return;
+            if (auto* h = safe->host()) h->hideTextMenu();
             safe->box.reset();
             if (commit)
             {
@@ -362,7 +419,8 @@ private:
     int depthSource = -1;
     float depthStart = 0.f;
     Spring scale { 1.f, 0.f };
-    std::unique_ptr<juce::TextEditor> box;
+    std::unique_ptr<ValueBox> box;
+    juce::String boxStartText;
     juce::ParameterAttachment attachment;
 };
 

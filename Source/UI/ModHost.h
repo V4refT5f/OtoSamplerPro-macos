@@ -24,6 +24,10 @@ struct ModHost
     virtual ~ModHost() = default;
     virtual oto::ModMatrix& mods() = 0;
     virtual void showModMenu (int source, const juce::String& paramId, juce::Component& from, juce::Point<int>) = 0;
+    // context menu of a value box (the box keeps the keyboard focus while the menu is open)
+    virtual void showTextMenu (juce::TextEditor& box, juce::Point<int>) = 0;
+    virtual bool textMenuKey (const juce::KeyPress&) = 0;
+    virtual void hideTextMenu() = 0;
     virtual void showModuleAddMenu (juce::Component& from, juce::Point<int>) = 0;
     virtual void showModuleMenu (int code, juce::Component& from, juce::Point<int>) = 0;
     virtual void showCurveMenu (int code, juce::Component& from, juce::Point<int>) = 0;

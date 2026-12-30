@@ -36,8 +36,11 @@ public:
     }
 
     // parentBounds: area the menu must stay inside. anchor: top-left corner wanted for the menu (parent coordinates)
-    void show (juce::Rectangle<int> parentBounds, juce::Point<int> anchor, std::vector<Item> list)
+    void show (juce::Rectangle<int> parentBounds, juce::Point<int> anchor, std::vector<Item> list, bool takeFocus = true)
     {
+        // takeFocus = false: the menu serves a text box, which must keep the focus (and its selection)
+        keepFocus = ! takeFocus;
+        setMouseClickGrabsKeyboardFocus (takeFocus);
         items = std::move (list);
         ys.clear();
         float y = (float) kPad + 8.f;
@@ -53,8 +56,8 @@ public:
         if (animationsEnabled()) { alphaT = 0.f; sc.snap (0.88f); }
         else { alphaT = 1.f; sc.snap (1.f); itemT = 1.f; }
         setVisible (true);
-        toFront (true);
-        grabKeyboardFocus();
+        toFront (takeFocus);
+        if (takeFocus) grabKeyboardFocus();
         wake();
     }
 
@@ -68,6 +71,7 @@ public:
     }
 
     bool isOpen() const noexcept { return open && isVisible(); }
+    bool isForTextBox() const noexcept { return keepFocus; }
 
     bool hitTest (int x, int y) override { return menuBox().contains ((float) x, (float) y); }
 
@@ -252,7 +256,7 @@ private:
     std::vector<Item> items;
     std::vector<float> ys;               // top of every item (component coordinates)
     int menuH = 0, hover = -1, pressed = -1;
-    bool open = false;
+    bool open = false, keepFocus = false;
     float alphaT = 0.f, itemT = 0.f, hlA = 0.f;
     Spring sc { 1.f, 0.f }, hlY;
 };

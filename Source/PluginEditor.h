@@ -35,6 +35,9 @@ public:
     // ---- modulation (ModHost) ----
     oto::ModMatrix& mods() override { return proc.mods; }
     void showModMenu (int source, const juce::String& paramId, juce::Component& from, juce::Point<int> pos) override;
+    void showTextMenu (juce::TextEditor& box, juce::Point<int> pos) override;
+    bool textMenuKey (const juce::KeyPress&) override;
+    void hideTextMenu() override;
     void showEditMenu (juce::Component& from, juce::Point<int> pos, bool pitch, bool selection);   // curve menu of the sample editor
     void showModuleAddMenu (juce::Component& from, juce::Point<int> pos) override;
     void showModuleMenu (int code, juce::Component& from, juce::Point<int> pos) override;
@@ -119,6 +122,7 @@ private:
     std::array<std::unique_ptr<oto::ui::OscPage>, oto::kMaxOsc> pages;
     oto::ui::OscBar bar;
     oto::ui::OscMenu menu;
+    juce::Component::SafePointer<juce::TextEditor> ctxText;   // value box of the text menu
     int ctxFx = 0;                               // effect insert of the chip menu
     int ctxOsc = 0, ctxHit = -1;                 // right-click on the waveform (Slicer): OSC, Playhead under the pointer
     float ctxNorm = 0.f;                         // ... and the position in the sample

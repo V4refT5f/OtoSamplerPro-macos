@@ -32,7 +32,7 @@ public:
           swNormalize (P (ids::normalize), "Normalize"), swFormant (P (ids::formantHold), "Formant Hold"),
           swSpeed (P (ids::speedHold), "Speed Hold"), swFlatten (P (ids::flatten), "Pitch Flatten"), swLoop (P (ids::loopOn)),
           swMono (P (ids::mono), "Mono"), swOn (P (ids::oscOn), "OSC On"),
-          filterView (P (ids::preHp), P (ids::preLp)),
+          filterView (P (ids::preHp), P (ids::preLp), P (ids::preHpSlope), P (ids::preLpSlope)),
           segType (P (ids::oscType), juce::StringArray { "Sampler", "Slicer" }), kSens (P (ids::sliceSens), "Sens")
     {
         setInterceptsMouseClicks (false, true);
